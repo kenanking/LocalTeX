@@ -832,6 +832,12 @@ fn intake_copy(
             return (t("intake.no_images"), t("intake.only_formats"));
         }
         let (done, total) = batch.progress();
+        if let [card] = batch.cards.as_slice()
+            && card.work == IntakeWork::Failed
+            && card.id.is_none()
+        {
+            return (t("intake.import_failed"), t("err.read_image"));
+        }
         if batch.phase != IntakePhase::Running || done == total {
             return (t("intake.complete"), batch.result_summary());
         }
@@ -1035,6 +1041,11 @@ mod tests {
         let mut batch = IntakeBatch::from_paths(vec![PathBuf::from("a.png")], 0, 8);
         assert!(batch.finish_key(1, IntakeWork::Failed));
         let (mut presentation, sync) = IntakePresentation::new(&batch);
+        assert!(!presentation.show_result_immediately());
+        assert_eq!(
+            intake_copy(IntakeKind::Flash, presentation.counts, Some(&presentation)),
+            (t("intake.import_failed"), t("err.read_image"))
+        );
         assert_eq!(
             sync.feedback,
             vec![IntakeFeedback {
@@ -1046,6 +1057,19 @@ mod tests {
         assert_eq!(intake_feedback_duration(false), INTAKE_FAILURE_FEEDBACK);
         assert!(presentation.finish_feedback_and_promote(1));
         assert!(presentation.ready_to_complete());
+    }
+
+    #[test]
+    fn ocr_failures_are_not_reported_as_unreadable_files() {
+        let mut batch = IntakeBatch::from_paths(vec!["a.png".into()], 0, 1);
+        batch.bind_item(1, uuid::Uuid::nil());
+        assert!(batch.finish_id(uuid::Uuid::nil(), IntakeWork::Failed));
+        let (presentation, _) = IntakePresentation::new(&batch);
+        assert!(!presentation.show_result_immediately());
+        assert_eq!(
+            intake_copy(IntakeKind::Flash, presentation.counts, Some(&presentation)).1,
+            presentation.result_summary()
+        );
     }
 
     #[test]

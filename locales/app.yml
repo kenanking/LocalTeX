@@ -522,6 +522,9 @@ intake.recognizing:
 intake.complete:
   en: Complete
   zh-CN: 完成
+intake.import_failed:
+  en: Import failed
+  zh-CN: 导入失败
 intake.no_images:
   en: No images
   zh-CN: 没有图片
@@ -661,6 +664,9 @@ err.nothing_to_paste:
 err.clipboard_image:
   en: Couldn't read that clipboard image
   zh-CN: 无法读取剪贴板中的图片
+err.read_image:
+  en: Could not read the image. Check the file format and permissions.
+  zh-CN: 无法读取图片，请检查文件格式和访问权限
 err.open_main:
   en: Couldn't open the main window
   zh-CN: 无法打开主窗口

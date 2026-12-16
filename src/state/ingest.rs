@@ -184,6 +184,9 @@ impl AppState {
                         eprintln!("{APP_SLUG}: open image: {err}");
                         if let Some(batch) = &mut this.intake {
                             batch.finish_key(key, IntakeWork::Failed);
+                            if batch.items.len() == 1 {
+                                this.flash_error(t("err.read_image"), cx);
+                            }
                         }
                         cx.notify();
                     }
