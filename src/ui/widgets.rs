@@ -680,11 +680,6 @@ pub fn copy_chip(
     let id = SharedString::from(format!("copy-{}", kind.id()));
     let label = label.into();
     let action = SharedString::from(format!("{} {label}", t("detail.copy")));
-    let label = if copied {
-        SharedString::from(t("detail.copied"))
-    } else {
-        label
-    };
     let min_width = match kind {
         CopyKind::Equation if compact => 112.,
         CopyKind::Equation => 124.,
@@ -693,13 +688,12 @@ pub fn copy_chip(
         _ => 0.,
     };
     let hint = hint.into();
-    let mark_color = rgb(if copied { theme::ACCENT } else { theme::MUTED });
-    // Outer box has no `.id()`: gpui 0.2 will not stretch an interactive node.
     div().flex_1().min_w(px(min_width)).h(px(32.)).child(
         div()
             .id(id)
             .role(gpui::Role::Button)
             .aria_label(action.clone())
+            .when(copied, |d| d.aria_description(t("detail.copied")))
             .size_full()
             .px(px(if compact { 3. } else { 8. }))
             .rounded_md()
@@ -744,35 +738,35 @@ pub fn copy_chip(
                 };
                 tooltip.build(window, cx)
             })
-            .when(copied, |d| {
-                d.child(
-                    svg()
-                        .path(IconKind::Check.asset_path())
-                        .size(px(13.))
-                        .flex_shrink_0()
-                        .text_color(mark_color),
-                )
-            })
-            .when(!copied, |d| {
-                d.child(
-                    div()
-                        .h(px(16.))
-                        .px(px(if compact { 3. } else { 4. }))
-                        .rounded_sm()
-                        .bg(rgb(theme::BG_SUNKEN))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .text_size(px(10.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(mark_color)
-                                .child(kind.symbol()),
-                        ),
-                )
-            })
+            .child(
+                div()
+                    .relative()
+                    .h(px(16.))
+                    .px(px(if compact { 3. } else { 4. }))
+                    .rounded_sm()
+                    .when(!copied, |d| d.bg(rgb(theme::BG_SUNKEN)))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme::MUTED))
+                            .when(copied, |d| d.opacity(0.))
+                            .child(kind.symbol()),
+                    )
+                    .when(copied, |d| {
+                        d.child(
+                            svg()
+                                .absolute()
+                                .path(IconKind::Check.asset_path())
+                                .size(px(13.))
+                                .text_color(rgb(theme::ACCENT)),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .text_xs()
