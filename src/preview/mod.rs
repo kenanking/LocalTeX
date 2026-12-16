@@ -158,7 +158,7 @@ pub struct DerivedCopyRow {
 }
 
 pub fn derived_copy_rows(blocks: &[Block], prefs: &Prefs) -> Vec<DerivedCopyRow> {
-    crate::export::visible_copy_rows(&crate::export::copy_rows(blocks, prefs))
+    crate::export::copy_rows(blocks, prefs)
         .into_iter()
         .map(|row| {
             let hint = if row.kind == CopyKind::MsWord {

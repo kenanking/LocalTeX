@@ -9,7 +9,7 @@ pub(crate) use chrome::{
     orig_hud_disc, source_done_disc, source_hud_bar, source_hud_disc, source_hud_sep,
 };
 pub(crate) use geom::fit_scale;
-pub(crate) use strip::{OrigStrip, OrigStripFrame, clamp_strip_h, copy_reserve, max_strip_h};
+pub(crate) use strip::{OrigStrip, OrigStripFrame, clamp_strip_h, max_strip_h};
 
 use std::cell::RefCell;
 use std::rc::Rc;

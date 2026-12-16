@@ -8,6 +8,7 @@ use gpui::{
 };
 use uuid::Uuid;
 
+use super::detail::{DETAIL_GUTTERS, MIN_SPLIT_W};
 use super::main_window::MainWindow;
 use super::scroll::{
     ScrollAxis, ScrollThumbDrag, ScrollbarTone, overlay_chrome_hovered, overlay_pointer_in_pane,
@@ -77,11 +78,19 @@ impl SidebarFold {
         }
     }
 
+    pub fn for_editor(mut self, expanded: f32) -> Self {
+        self.collapsed |= self.last_w - self.width(false, expanded) - DETAIL_GUTTERS < MIN_SPLIT_W;
+        self
+    }
+
     pub fn width(self, has_docs: bool, expanded: f32) -> f32 {
         if has_docs && self.collapsed {
             SIDEBAR_RAIL
         } else {
-            expanded.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+            expanded.clamp(
+                SIDEBAR_MIN,
+                (self.last_w - 360.).clamp(SIDEBAR_MIN, SIDEBAR_MAX),
+            )
         }
     }
 
@@ -117,12 +126,13 @@ impl MainWindow {
     pub(crate) fn render_history(
         &self,
         n_docs: usize,
+        fold: SidebarFold,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let collapsed = self.history.fold.collapsed;
+        let collapsed = fold.collapsed;
         let (date_preset, width, ids, selected, searching, paused) = {
             let state = self.state.read(cx);
-            let width = self.history.fold.width(true, state.prefs.sidebar_width);
+            let width = fold.width(true, state.prefs.sidebar_width);
             (
                 state.date_preset(),
                 width,
@@ -611,6 +621,17 @@ mod tests {
     }
 
     #[test]
+    fn editor_folds_only_when_the_two_columns_need_the_space() {
+        let mut fold = SidebarFold::seed(800., false);
+        assert!(fold.for_editor(232.).collapsed);
+        assert!(!fold.collapsed);
+        fold.on_resize(1000., false);
+        assert!(!fold.for_editor(232.).collapsed);
+        assert!(fold.for_editor(320.).collapsed);
+        assert!(SidebarFold::seed(1200., true).for_editor(232.).collapsed);
+    }
+
+    #[test]
     fn width_uses_rail_only_when_docs_and_collapsed() {
         let expanded = SidebarFold::seed(800.0, false);
         assert_eq!(expanded.width(true, 232.0), 232.0);
@@ -620,5 +641,6 @@ mod tests {
         let collapsed = SidebarFold::seed(700.0, false);
         assert_eq!(collapsed.width(true, 232.0), SIDEBAR_RAIL);
         assert_eq!(collapsed.width(false, 232.0), 232.0);
+        assert_eq!(SidebarFold::at(520., false).width(true, 420.), SIDEBAR_MIN);
     }
 }

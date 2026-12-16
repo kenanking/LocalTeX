@@ -340,7 +340,7 @@ pub fn snip_kind(blocks: &[Block]) -> SnipKind {
 }
 
 #[cfg(test)]
-pub use crate::export::{copy_rows, export_blocks, visible_copy_rows};
+pub use crate::export::{copy_rows, export_blocks};
 
 fn ready_first_line(blocks: &[Block]) -> String {
     blocks
@@ -585,41 +585,25 @@ mod tests {
     }
 
     #[test]
-    fn mixed_copy_keeps_latex_row_in_api() {
+    fn text_and_mixed_snips_always_show_both_copy_formats() {
         let prefs = crate::prefs::Prefs::default();
-        let blocks = vec![Block::new(
-            BlockKind::Text,
-            rect(0),
-            "A long paragraph without math.",
-        )];
-        let rows = copy_rows(&blocks, &prefs);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].kind, CopyKind::Markdown);
-        assert_eq!(rows[1].kind, CopyKind::LatexDoc);
-        assert_eq!(visible_copy_rows(&rows).len(), 1);
-        let blocks = vec![Block::new(
-            BlockKind::Text,
-            rect(0),
-            r"Hence $$R@K=\frac{1}{N}$$ (11) holds.",
-        )];
-        let rows = copy_rows(&blocks, &prefs);
-        assert_eq!(rows.len(), 2, "API still has both formats");
-        assert_eq!(
-            visible_copy_rows(&rows).len(),
-            1,
-            "UI hides LaTeX when the preview payload matches Markdown"
-        );
-        let blocks = vec![
-            Block::new(BlockKind::Text, rect(0), "Let "),
-            Block::new(BlockKind::Formula, rect(20), "x_1"),
-        ];
-        let rows = copy_rows(&blocks, &prefs);
-        assert!(
-            visible_copy_rows(&rows)
-                .iter()
-                .any(|r| r.kind == CopyKind::LatexDoc),
-            "LaTeX stays visible when it differs from Markdown"
-        );
+        for blocks in [
+            vec![Block::new(BlockKind::Text, rect(0), "Plain text.")],
+            vec![Block::new(
+                BlockKind::Text,
+                rect(0),
+                r"Hence $$R@K=\frac{1}{N}$$ (11) holds.",
+            )],
+            vec![
+                Block::new(BlockKind::Text, rect(0), "Let "),
+                Block::new(BlockKind::Formula, rect(20), "x_1"),
+            ],
+        ] {
+            let rows = crate::preview::derived_copy_rows(&blocks, &prefs);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].kind, CopyKind::Markdown);
+            assert_eq!(rows[1].kind, CopyKind::LatexDoc);
+        }
     }
 
     #[test]

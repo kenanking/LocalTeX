@@ -6,14 +6,14 @@ use uuid::Uuid;
 
 use super::main_window::MainWindow;
 use super::orig_view::{
-    OrigStripFrame, clamp_strip_h, copy_reserve, max_strip_h, orig_hud_disc, source_done_disc,
-    source_hud_bar, source_hud_disc, source_hud_sep,
+    OrigStripFrame, clamp_strip_h, max_strip_h, orig_hud_disc, source_done_disc, source_hud_bar,
+    source_hud_disc, source_hud_sep,
 };
 use super::scroll::{
     ScrollAxis, ScrollbarTone, overlay_chrome_hovered, overlay_pointer_in_pane, overlay_scrollbar,
 };
 use super::theme;
-use super::widgets::{IconKind, btn, copy_chip, kbd_chip, ocr_meta_bar, section_label};
+use super::widgets::{IconKind, btn, copy_chip, kbd_chip, ocr_meta_bar};
 use super::window_drag::WindowDrag;
 use crate::doc::{DocStatus, ImageSlot, OcrMeta};
 use crate::export::CopyKind;
@@ -23,9 +23,8 @@ use crate::preview::DerivedCopyRow;
 use crate::state::AppState;
 
 const PREVIEW_BORDER: f32 = 1.0;
-const PREVIEW_SCROLL_PAD_X: f32 = 16.0;
-const FRAME_GUTTER_X: f32 = 16.0;
-const SOURCE_PANEL_MIN_W: f32 = 140.0;
+pub(super) const DETAIL_GUTTERS: f32 = 32.;
+pub(super) const MIN_SPLIT_W: f32 = 688.;
 const SOURCE_SPLITTER_W: f32 = 7.0;
 
 impl MainWindow {
@@ -112,12 +111,9 @@ impl MainWindow {
                     .as_ref()
                     .is_some_and(|text| !text.trim().is_empty())
         });
-        let preview_w = preview_column_width(
-            copy_pane_w,
-            source_open,
-            self.source_panel.split,
-            snap.reading_cap,
-        );
+        let side_w = source_panel_width(copy_pane_w, source_open, self.source_panel.split);
+        let stacked = source_open && side_w.is_none();
+        let (preview_w, pad_x) = preview_column(copy_pane_w, side_w, snap.reading_cap);
         let preview = self.preview_element(doc_id, &snap.status, preview_w, cx);
         let copied = self.copied.filter(|(id, _)| *id == doc_id);
         let orig_hover = self.orig.strip_hover;
@@ -129,7 +125,6 @@ impl MainWindow {
                 .selected_doc()
                 .is_some_and(|d| d.is_edited());
         let ocr = snap.ocr;
-        let lang = self.source_panel.lang;
         let edited = self
             .state
             .read(cx)
@@ -151,8 +146,13 @@ impl MainWindow {
                 (u32::from(s.width) as f32, u32::from(s.height) as f32)
             })
             .unwrap_or((0.0, 0.0));
-        let copy_h = copy_reserve(ready);
-        let max_h = max_strip_h(workspace_h, copy_h);
+        let copy = CopyLayout::new(copy_pane_w, copy_rows.len());
+        let copy_h = if ready {
+            copy.height(ocr.is_some())
+        } else {
+            0.
+        };
+        let max_h = max_strip_h(workspace_h, copy_h, img_w, img_h, copy_pane_w);
         let strip_h = clamp_strip_h(snap.orig_strip_h, max_h);
         let orig = self.render_orig_strip(
             OrigStripFrame {
@@ -162,9 +162,6 @@ impl MainWindow {
                 copied: orig_copied,
                 reveal_enabled,
                 missing: image_missing,
-                img_w,
-                img_h,
-                pane_w: copy_pane_w,
                 strip_h,
                 max_h,
             },
@@ -223,10 +220,6 @@ impl MainWindow {
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
-                        .when(!source_open, |d| d.mx_4())
-                        .when(source_open, |d| d.mr_4())
-                        .mt_3()
-                        .mb_3()
                         .rounded_md()
                         .border_1()
                         .border_color(rgb(theme::BORDER))
@@ -250,8 +243,9 @@ impl MainWindow {
                             div()
                                 .id("preview-scroll")
                                 .size_full()
-                                .px_4()
-                                .py_3()
+                                .px(px(pad_x))
+                                .when(stacked, |d| d.py_1())
+                                .when(!stacked, |d| d.py_3())
                                 .overflow_y_scroll()
                                 .flex()
                                 .flex_col()
@@ -331,31 +325,36 @@ impl MainWindow {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
+                    .px_4()
+                    .when(stacked, |d| d.flex_col().py_2().gap(px(6.)))
+                    .when(!stacked, |d| d.py_3())
                     .when(source_open, |d| {
                         d.child(self.render_source_panel(
-                            lang,
                             edited,
                             can_undo,
                             can_redo,
-                            copy_pane_w,
+                            side_w,
+                            copy.wrapped,
                             cx,
                         ))
-                        .child(self.render_source_split(copy_pane_w, cx))
+                    })
+                    .when(side_w.is_some(), |d| {
+                        d.child(self.render_source_split(copy_pane_w, cx))
                     })
                     .child(preview_pane)
             })
             .when(ready, |d| {
-                d.child(self.render_copy_rows(doc_id, &copy_rows, copied, ocr, copy_pane_w, cx))
+                d.child(self.render_copy_rows(doc_id, &copy_rows, copied, ocr, copy, cx))
             })
     }
 
     fn render_source_panel(
         &self,
-        lang: &'static str,
         edited: bool,
         can_undo: bool,
         can_redo: bool,
-        pane_w: f32,
+        side_w: Option<f32>,
+        copy_wrapped: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let entity = cx.entity();
@@ -366,17 +365,15 @@ impl MainWindow {
         self.source_panel
             .editor
             .update(cx, |ed, cx| ed.set_content_font(font, cx));
-        let src_w = (pane_w * self.source_panel.split).max(SOURCE_PANEL_MIN_W);
+        let stacked = side_w.is_none();
         div()
             .id("source-panel")
-            .relative()
-            .min_h_0()
-            .w(px(src_w))
+            .flex()
             .min_w_0()
-            .flex_none()
-            .ml_4()
-            .mt_3()
-            .mb_3()
+            .when_some(side_w, |d, w| d.flex_col().w(px(w)).flex_none().min_h_0())
+            .when(stacked, |d| {
+                d.flex_1().min_h(px(if copy_wrapped { 70. } else { 102. }))
+            })
             .rounded_md()
             .border_1()
             .border_color(rgb(theme::BORDER))
@@ -386,11 +383,17 @@ impl MainWindow {
             .child(
                 div()
                     .id("source-scroll")
-                    .size_full()
-                    .px_4()
-                    .pt_3()
-                    .pb(px(52.))
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .px(px(if side_w.is_some_and(|w| w >= 240.) {
+                        16.
+                    } else {
+                        8.
+                    }))
+                    .py(px(if copy_wrapped { 4. } else { 8. }))
                     .overflow_y_scroll()
+                    .track_scroll(&self.source_panel.editor.read(cx).scroll)
                     .flex()
                     .flex_col()
                     .items_center()
@@ -404,25 +407,31 @@ impl MainWindow {
             )
             .child(
                 div()
-                    .absolute()
-                    .bottom(px(6.))
-                    .left_0()
-                    .right_0()
+                    .flex_none()
                     .flex()
+                    .when(stacked, |d| {
+                        d.px(px(6.)).flex_col().flex_wrap().content_center()
+                    })
+                    .when(!stacked, |d| d.h(px(36.)))
                     .justify_center()
                     .items_center()
                     .gap(px(6.))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         source_hud_bar()
-                            .child(
-                                div()
-                                    .px_1()
-                                    .text_xs()
-                                    .text_color(rgb(theme::MUTED))
-                                    .child(lang),
-                            )
-                            .child(source_hud_sep())
+                            .when(stacked, |d| {
+                                d.w(px(24.)).h(px(66.)).px_0().flex_col().justify_center()
+                            })
+                            .when(!stacked, |d| {
+                                d.child(
+                                    div()
+                                        .px_1()
+                                        .text_xs()
+                                        .text_color(rgb(theme::MUTED))
+                                        .child(self.source_panel.lang),
+                                )
+                                .child(source_hud_sep())
+                            })
                             .child(div().opacity(if edited { 1. } else { 0.38 }).child(
                                 source_hud_disc(
                                     "src-revert",
@@ -439,7 +448,7 @@ impl MainWindow {
                                     },
                                 ),
                             ))
-                            .child(source_hud_sep())
+                            .when(!stacked, |d| d.child(source_hud_sep()))
                             .child(div().opacity(if can_undo { 1. } else { 0.38 }).child(
                                 source_hud_disc(
                                     "src-undo",
@@ -517,8 +526,8 @@ impl MainWindow {
                 div()
                     .absolute()
                     .left(px(2.))
-                    .top(px(12.))
-                    .bottom(px(12.))
+                    .top_0()
+                    .bottom_0()
                     .w(px(3.))
                     .rounded(px(2.))
                     .bg(rgb(theme::TRACK_OFF)),
@@ -531,7 +540,7 @@ impl MainWindow {
         rows: &[DerivedCopyRow],
         copied: Option<(Uuid, CopyKind)>,
         ocr: Option<OcrMeta>,
-        pane_w: f32,
+        layout: CopyLayout,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let current = self.state.read(cx).selected_doc().is_some_and(|doc| {
@@ -543,64 +552,56 @@ impl MainWindow {
                     .as_ref()
                     .is_some_and(|d| d.id == doc.id && d.revision == doc.revision)
         });
-        let mut col = div()
+        let chip = |row: &DerivedCopyRow| {
+            let kind = row.kind;
+            let text = row.payload.clone();
+            let is_copied = current && copied.is_some_and(|(_, k)| k == kind);
+            let hint = if !current {
+                SharedString::from(t("detail.preview_stale"))
+            } else if is_copied {
+                SharedString::from(t("detail.copied"))
+            } else if kind == CopyKind::MsWord {
+                SharedString::from(t("copy.word_hint"))
+            } else {
+                row.hint.clone()
+            };
+            let entity = cx.entity();
+            let state = self.state.clone();
+            copy_chip(
+                kind,
+                copy_kind_label(kind),
+                layout.compact,
+                hint,
+                is_copied,
+                current && !text.is_empty(),
+                move |_, cx| {
+                    state.update(cx, |s, cx| s.copy_chip_payload(kind, text.to_string(), cx));
+                    entity.update(cx, |this, cx| this.flash_copied(doc_id, kind, cx));
+                },
+            )
+        };
+        let (first, second) = rows.split_at(layout.first_row);
+        let line = || {
+            div()
+                .w_full()
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .gap(px(if layout.compact { 4. } else { 6. }))
+        };
+        div()
             .w_full()
             .px_4()
-            .pb_3()
-            .min_w_0()
+            .pb(px(if layout.wrapped { 8. } else { 12. }))
+            .flex_none()
             .flex()
             .flex_col()
             .gap_1()
-            .child(section_label(t("detail.copy")));
-
-        // GPUI will not grow an `.id()` node, so each wrap-line is a `w_full` flex
-        // row and the chip *wrapper* is `flex_1` (fills the same inset as the preview).
-        const CHIP_MIN: f32 = 112.;
-        const CHIP_GAP: f32 = 6.;
-        let n = rows.len();
-        let cols = ((pane_w + CHIP_GAP) / (CHIP_MIN + CHIP_GAP))
-            .floor()
-            .clamp(1., n.max(1) as f32) as usize;
-        let mut lines = div().w_full().flex().flex_col().gap(px(CHIP_GAP));
-        for chunk in rows.chunks(cols.max(1)) {
-            let mut line = div().flex().w_full().gap(px(CHIP_GAP));
-            for row in chunk {
-                let kind = row.kind;
-                let text = row.payload.clone();
-                let hint = if !current {
-                    SharedString::from(t("detail.preview_stale"))
-                } else if copied.is_some_and(|(_, k)| k == kind) {
-                    SharedString::from(t("detail.copied"))
-                } else if kind == CopyKind::MsWord {
-                    SharedString::from(t("copy.word_hint"))
-                } else {
-                    row.hint.clone()
-                };
-                let is_copied = current && copied.is_some_and(|(_, k)| k == kind);
-                let entity = cx.entity();
-                let state = self.state.clone();
-                line = line.child(copy_chip(
-                    SharedString::from(format!("copy-{}", kind.id())),
-                    copy_kind_label(kind),
-                    kind.symbol(),
-                    hint,
-                    is_copied,
-                    current && !text.is_empty(),
-                    move |_, cx| {
-                        state.update(cx, |s, cx| s.copy_chip_payload(kind, text.to_string(), cx));
-                        entity.update(cx, |this, cx| {
-                            this.flash_copied(doc_id, kind, cx);
-                        });
-                    },
-                ));
-            }
-            lines = lines.child(line);
-        }
-        col = col.child(lines);
-        if let Some(meta) = ocr {
-            col = col.child(ocr_meta_bar(meta));
-        }
-        col
+            .child(line().children(first.iter().map(chip)))
+            .when(!second.is_empty(), |d| {
+                d.child(line().children(second.iter().map(chip)))
+            })
+            .when_some(ocr, |d, meta| d.child(ocr_meta_bar(meta)))
     }
 }
 
@@ -617,20 +618,38 @@ struct DetailSnap {
     ready: bool,
 }
 
-fn preview_column_width(
-    copy_pane_w: f32,
-    source_open: bool,
-    source_split: f32,
-    reading_cap: f32,
-) -> f32 {
-    let frame_w = if source_open {
-        let source_w = (copy_pane_w * source_split).max(SOURCE_PANEL_MIN_W);
-        copy_pane_w - FRAME_GUTTER_X - source_w - SOURCE_SPLITTER_W - FRAME_GUTTER_X
-    } else {
-        copy_pane_w - 2.0 * FRAME_GUTTER_X
-    };
-    let chrome_w = 2.0 * (PREVIEW_BORDER + PREVIEW_SCROLL_PAD_X);
-    (frame_w - chrome_w).min(reading_cap).max(1.0)
+struct CopyLayout {
+    first_row: usize,
+    compact: bool,
+    wrapped: bool,
+}
+
+impl CopyLayout {
+    fn new(pane_w: f32, count: usize) -> Self {
+        let compact = pane_w < count as f32 * 104.;
+        let wrapped = (count == 5 && pane_w < 432.) || (count == 3 && pane_w < 344.);
+        Self {
+            first_row: if wrapped { count / 2 } else { count },
+            compact,
+            wrapped,
+        }
+    }
+
+    fn height(&self, meta: bool) -> f32 {
+        let buttons = if self.wrapped { 76. } else { 44. };
+        buttons + if meta { 28. } else { 0. }
+    }
+}
+
+fn source_panel_width(pane_w: f32, open: bool, split: f32) -> Option<f32> {
+    (open && pane_w >= MIN_SPLIT_W).then_some(pane_w * split)
+}
+
+fn preview_column(copy_pane_w: f32, side_w: Option<f32>, reading_cap: f32) -> (f32, f32) {
+    let frame_w = copy_pane_w - side_w.map_or(0., |w| w + SOURCE_SPLITTER_W);
+    let pad_x = if frame_w < 480. { 8. } else { 16. };
+    let inner_w = frame_w - 2. * (PREVIEW_BORDER + pad_x);
+    (inner_w.min(reading_cap).max(1.), pad_x)
 }
 
 fn copy_kind_label(kind: CopyKind) -> String {
@@ -710,24 +729,59 @@ fn empty_state(
 
 #[cfg(test)]
 mod tests {
-    use super::preview_column_width;
+    use super::{CopyLayout, preview_column, source_panel_width};
+
+    #[test]
+    fn formula_formats_fit_one_row_at_normal_and_minimum_widths() {
+        for width in [716., 536., 436.] {
+            let layout = CopyLayout::new(width, 5);
+            assert_eq!(layout.first_row, 5);
+            assert_eq!(layout.height(true), 72.);
+            assert_eq!(layout.height(false), 44.);
+        }
+        assert!(!CopyLayout::new(536., 5).compact);
+        assert!(CopyLayout::new(436., 5).compact);
+    }
+
+    #[test]
+    fn copy_rows_wrap_before_the_format_badges_crowd_the_labels() {
+        assert_eq!(CopyLayout::new(432., 5).first_row, 5);
+        assert_eq!(CopyLayout::new(431., 5).first_row, 2);
+        assert_eq!(CopyLayout::new(344., 3).first_row, 3);
+        assert_eq!(CopyLayout::new(343., 3).first_row, 1);
+    }
+
+    #[test]
+    fn manually_expanded_narrow_sidebar_keeps_all_formats_in_two_rows() {
+        let formula = CopyLayout::new(280., 5);
+        assert_eq!(formula.first_row, 2);
+        assert_eq!(formula.height(false), 76.);
+        assert_eq!(formula.height(true), 104.);
+        let table = CopyLayout::new(280., 3);
+        assert_eq!(table.first_row, 1);
+        assert_eq!(table.height(true), 104.);
+        assert_eq!(CopyLayout::new(280., 2).first_row, 2);
+    }
 
     #[test]
     fn preview_column_uses_current_frame_and_reading_cap() {
-        assert_eq!(preview_column_width(500.0, false, 0.5, 720.0), 434.0);
-        assert_eq!(preview_column_width(900.0, false, 0.5, 720.0), 720.0);
+        assert_eq!(preview_column(500., None, 720.), (466., 16.));
+        assert_eq!(preview_column(900., None, 720.), (720., 16.));
     }
 
     #[test]
     fn preview_column_accounts_for_source_split() {
-        assert_eq!(preview_column_width(800.0, true, 0.5, 720.0), 327.0);
-        assert_eq!(preview_column_width(300.0, true, 0.28, 720.0), 87.0);
+        assert_eq!(preview_column(800., Some(400.), 720.), (375., 8.));
+        let side_w = source_panel_width(716., true, 0.38);
+        assert!(side_w.is_some());
+        assert!(preview_column(716., side_w, 720.).0 >= 418.);
     }
 
     #[test]
-    fn preview_column_stays_positive_in_a_narrow_frame() {
-        let width = preview_column_width(112.0, true, 0.72, 576.0);
-        assert_eq!(width, 1.0);
-        assert!(width.is_finite());
+    fn narrow_editor_gives_preview_the_full_row() {
+        let side_w = source_panel_width(436., true, 0.72);
+        assert_eq!(side_w, None);
+        assert_eq!(preview_column(436., side_w, 576.), (418., 8.));
+        assert_eq!(source_panel_width(716., false, 0.38), None);
     }
 }

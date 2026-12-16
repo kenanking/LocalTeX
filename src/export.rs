@@ -298,24 +298,6 @@ pub fn copy_rows(blocks: &[Block], prefs: &Prefs) -> Vec<CopyRow> {
         .collect()
 }
 
-pub fn copy_payload_eq(a: &str, b: &str) -> bool {
-    a.split_whitespace().eq(b.split_whitespace())
-}
-
-pub fn visible_copy_rows(rows: &[CopyRow]) -> Vec<CopyRow> {
-    let md = rows.iter().find(|r| r.kind == CopyKind::Markdown);
-    rows.iter()
-        .filter(|r| {
-            if r.kind == CopyKind::LatexDoc {
-                !md.is_some_and(|m| copy_payload_eq(&m.text, &r.text))
-            } else {
-                true
-            }
-        })
-        .cloned()
-        .collect()
-}
-
 fn emit_text_block(text: &str, fmt: ExportFmt, prefs: &Prefs) -> String {
     let mut out = String::new();
     for run in crate::doc::split_math(text) {

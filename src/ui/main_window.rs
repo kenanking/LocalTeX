@@ -11,13 +11,13 @@ use uuid::Uuid;
 
 use super::chrome::{chrome, workspace_height};
 use super::draw::DrawBoard;
-use super::history::{HistoryPane, SIDEBAR_MAX, SIDEBAR_MIN};
+use super::history::{HistoryPane, SIDEBAR_MAX, SIDEBAR_MIN, SidebarFold};
 use super::intake::{
     INTAKE_COMPLETE_HOLD, INTAKE_PLATEN_OUT, INTAKE_REJECT_HOLD, IntakeKind, IntakePhase,
     IntakePresentation, intake_feedback_duration, render_intake_overlay, slots_from_batch,
 };
 use super::media::WindowMedia;
-use super::orig_view::{OrigStrip, OrigView, copy_reserve, max_strip_h};
+use super::orig_view::{OrigStrip, OrigView};
 use super::scroll::{ScrollThumbDrag, ThumbDragCatcher};
 use super::search_field::SearchField;
 use super::selectable::PreviewSel;
@@ -31,7 +31,6 @@ use crate::actions::{
     PasteSnip, QuitApp, RetryOcr, SelectNext, SelectPrev, StartDraw, ToggleSidebar, ToggleSource,
     UploadImage,
 };
-use crate::doc::DocStatus;
 use crate::export::CopyKind;
 use crate::i18n::t;
 use crate::state::{AppState, IntakeCounts, classify_image_paths};
@@ -527,20 +526,25 @@ impl MainWindow {
     }
 
     pub(crate) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.history.fold = self.sidebar_fold(cx);
         let pin = self
             .history
             .fold
             .toggle_pin(window.bounds().size.width.into());
+        self.source_panel.expand_history = self.source_panel.open && !pin;
         self.state.update(cx, |s, cx| {
             s.update_prefs(cx, |p| p.sidebar_pinned_collapsed = pin);
         });
         cx.notify();
     }
 
-    fn current_sidebar_width(&self, has_docs: bool, cx: &App) -> f32 {
-        self.history
-            .fold
-            .width(has_docs, self.state.read(cx).prefs.sidebar_width)
+    fn sidebar_fold(&self, cx: &App) -> SidebarFold {
+        let fold = self.history.fold;
+        if self.source_panel.open && !self.source_panel.expand_history {
+            fold.for_editor(self.state.read(cx).prefs.sidebar_width)
+        } else {
+            fold
+        }
     }
 
     pub(crate) fn zoom_original(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -651,17 +655,10 @@ impl MainWindow {
     ) {
         match self.window_drag {
             Some(WindowDrag::Strip { .. }) => {
-                let workspace_h = workspace_height(window.viewport_size().height.into());
-                let ready = self
-                    .state
-                    .read(cx)
-                    .selected_doc()
-                    .is_some_and(|d| matches!(d.status, DocStatus::Ready));
-                let max_h = max_strip_h(workspace_h, copy_reserve(ready));
                 let Some(drag) = self.window_drag.as_ref() else {
                     return;
                 };
-                let Some(next) = drag.strip_h_for(f32::from(ev.position.y), max_h) else {
+                let Some(next) = drag.strip_h_for(f32::from(ev.position.y)) else {
                     return;
                 };
                 self.state.update(cx, |s, cx| {
@@ -751,12 +748,13 @@ impl gpui::Render for MainWindow {
                 state.visible_len(),
             )
         };
-        let history = self.render_history(n_docs, cx);
+        let fold = self.sidebar_fold(cx);
+        let history = self.render_history(n_docs, fold, cx);
         let viewport = window.viewport_size();
         let copy_pane_w = {
-            let sidebar = self.current_sidebar_width(has_docs, cx);
+            let sidebar = fold.width(has_docs, self.state.read(cx).prefs.sidebar_width);
             let win_w: f32 = viewport.width.into();
-            (win_w - sidebar - 32.).max(112.)
+            (win_w - sidebar - super::detail::DETAIL_GUTTERS).max(112.)
         };
         let workspace_h = workspace_height(viewport.height.into());
         let detail = self.render_detail(capturing, copy_pane_w, workspace_h, cx);

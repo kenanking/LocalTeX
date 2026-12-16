@@ -288,11 +288,10 @@ pub fn overlay_scrollbar(
         handle.offset().x.into()
     };
     let show = max > 1.0 && view > 1.0 && visible;
-    let thumb_len = if show {
-        (view * view / (view + max)).clamp(24.0, view)
-    } else {
-        0.0
-    };
+    if !show {
+        return div().absolute().w(px(0.)).h(px(0.)).into_any();
+    }
+    let thumb_len = thumb_length(view, max);
     let travel = (view - thumb_len).max(0.0);
     let pos = if max > 0.0 {
         (-offset / max).clamp(0.0, 1.0) * travel
@@ -300,9 +299,6 @@ pub fn overlay_scrollbar(
         0.0
     };
 
-    if !show {
-        return div().absolute().w(px(0.)).h(px(0.)).into_any();
-    }
     let handle = handle.clone();
     let drag = drag.clone();
     let (hit_px, bar_px, inset_px, fill) = match tone {
@@ -487,6 +483,10 @@ pub fn h_scroll_pane(
         .into_any()
 }
 
+fn thumb_length(view: f32, max: f32) -> f32 {
+    (view * view / (view + max)).max(24.0).min(view)
+}
+
 /// Center only when the pane is measured and the content fits. Unmeasured
 /// (`view_w == 0`) must not center: that clips a wide formula on the first frame.
 pub fn hscroll_should_center(content_w: f32, view_w: f32) -> bool {
@@ -497,6 +497,13 @@ pub fn hscroll_should_center(content_w: f32, view_w: f32) -> bool {
 mod tests {
     use super::*;
     use gpui::{bounds, point, size};
+
+    #[test]
+    fn scroll_thumb_never_exceeds_a_shrinking_viewport() {
+        assert_eq!(thumb_length(17.142857, 300.), 17.142857);
+        assert_eq!(thumb_length(40., 300.), 24.);
+        assert_eq!(thumb_length(100., 100.), 50.);
+    }
 
     #[test]
     fn hscroll_centers_only_when_content_fits_a_measured_pane() {

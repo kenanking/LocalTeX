@@ -6,6 +6,7 @@ use super::source_editor::SourceEditor;
 
 pub(crate) struct SourceBinding {
     pub(crate) open: bool,
+    pub(crate) expand_history: bool,
     pub(crate) editor: Entity<SourceEditor>,
     bound: Option<Uuid>,
     last: String,
@@ -18,10 +19,11 @@ impl SourceBinding {
     pub(crate) fn new(editor: Entity<SourceEditor>) -> Self {
         Self {
             open: false,
+            expand_history: false,
             editor,
             bound: None,
             last: String::new(),
-            split: 0.5,
+            split: 0.38,
             flush_task: None,
             lang: "LaTeX",
         }
@@ -69,6 +71,7 @@ impl MainWindow {
             self.flush_source(cx);
         }
         self.source_panel.open = false;
+        self.source_panel.expand_history = false;
         self.source_panel.bound = None;
     }
 

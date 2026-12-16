@@ -5,6 +5,7 @@ use gpui::{
 
 use super::theme;
 use crate::doc::OcrMeta;
+use crate::export::CopyKind;
 use crate::i18n::t;
 
 // The pinned GPUI exposes no disabled setter for Div accessibility properties.
@@ -88,12 +89,14 @@ impl gpui::Element for ButtonElement {
 /// Adapted from Waku's tooltip surface (no `shadow_md` on gpui 0.2).
 pub struct Tooltip {
     label: SharedString,
+    preview: Option<SharedString>,
 }
 
 impl Tooltip {
     pub fn new(label: impl Into<SharedString>) -> Self {
         Self {
             label: label.into(),
+            preview: None,
         }
     }
 
@@ -121,7 +124,18 @@ impl Render for Tooltip {
                 .bg(rgb(theme::BG_RAISED))
                 .text_xs()
                 .text_color(rgb(theme::MUTED))
-                .child(self.label.clone()),
+                .child(self.label.clone())
+                .when_some(self.preview.clone(), |d, preview| {
+                    d.flex().flex_col().text_color(rgb(theme::TEXT)).child(
+                        div()
+                            .max_w(px(320.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .text_color(rgb(theme::MUTED))
+                            .child(preview),
+                    )
+                }),
         )
     }
 }
@@ -652,34 +666,45 @@ pub fn setting_row(
 }
 
 pub fn copy_chip(
-    id: impl Into<SharedString>,
+    kind: CopyKind,
     label: impl Into<SharedString>,
-    symbol: impl Into<SharedString>,
+    compact: bool,
     hint: impl Into<SharedString>,
     copied: bool,
     enabled: bool,
     on_copy: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let id = id.into();
+    let id = SharedString::from(format!("copy-{}", kind.id()));
+    let label = label.into();
+    let action = SharedString::from(format!("{} {label}", t("detail.copy")));
     let label = if copied {
         SharedString::from(t("detail.copied"))
     } else {
-        label.into()
+        label
     };
-    let symbol = symbol.into();
+    let min_width = match kind {
+        CopyKind::Equation if compact => 112.,
+        CopyKind::Equation => 124.,
+        CopyKind::LatexTable => 112.,
+        CopyKind::MdTable => 136.,
+        _ => 0.,
+    };
     let hint = hint.into();
     let mark_color = rgb(if copied { theme::ACCENT } else { theme::MUTED });
     // Outer box has no `.id()`: gpui 0.2 will not stretch an interactive node.
-    div().flex_1().min_w(px(112.)).h(px(32.)).child(
+    div().flex_1().min_w(px(min_width)).h(px(32.)).child(
         div()
             .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(action.clone())
             .size_full()
-            .px_2()
+            .px(px(if compact { 3. } else { 8. }))
             .rounded_md()
             .flex()
             .items_center()
             .justify_center()
-            .gap_1()
+            .gap(px(if compact { 3. } else { 4. }))
+            .whitespace_nowrap()
             .border_1()
             .border_color(rgb(if copied {
                 theme::ACCENT_BORDER
@@ -692,7 +717,12 @@ pub fn copy_chip(
             .when(!copied, |d| {
                 d.bg(rgb(theme::BG_RAISED)).text_color(rgb(theme::TEXT))
             })
-            .when(enabled, |d| d.cursor_pointer())
+            .when(enabled, |d| {
+                d.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus(|s| s.border_color(rgb(theme::ACCENT)))
+            })
             .when(!enabled, |d| d.opacity(0.38))
             .when(enabled && !copied, |d| {
                 d.hover(|d| d.bg(rgb(theme::BG_SUNKEN)))
@@ -700,7 +730,17 @@ pub fn copy_chip(
             .when(enabled, |d| {
                 d.on_click(move |_, window, cx| on_copy(window, cx))
             })
-            .tooltip(Tooltip::text(hint))
+            .tooltip(move |window, cx| {
+                let tooltip = if enabled && !copied {
+                    Tooltip {
+                        label: action.clone(),
+                        preview: Some(hint.clone()),
+                    }
+                } else {
+                    Tooltip::new(hint.clone())
+                };
+                tooltip.build(window, cx)
+            })
             .when(copied, |d| {
                 d.child(
                     svg()
@@ -714,7 +754,7 @@ pub fn copy_chip(
                 d.child(
                     div()
                         .h(px(16.))
-                        .px(px(4.))
+                        .px(px(if compact { 3. } else { 4. }))
                         .rounded_sm()
                         .bg(rgb(theme::BG_SUNKEN))
                         .flex_shrink_0()
@@ -726,7 +766,7 @@ pub fn copy_chip(
                                 .text_size(px(10.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(mark_color)
-                                .child(symbol),
+                                .child(kind.symbol()),
                         ),
                 )
             })

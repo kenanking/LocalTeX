@@ -140,6 +140,20 @@ impl MainWindow {
                 .into_any_element();
         }
 
+        if let [PreviewBlock::Display { math, eqno: None }] = blocks.as_ref()
+            && hscroll_should_center(math.width, pane_w)
+        {
+            self.preview.sel.borrow_mut().set_flow(Vec::new());
+            return div()
+                .w_full()
+                .flex_none()
+                .my(gpui::auto())
+                .flex()
+                .justify_center()
+                .child(self.math_img(math, cx))
+                .into_any_element();
+        }
+
         // Reading-width column: paragraphs wrap here. Wide tables / display
         // math scroll inside their own `h_scroll_pane` instead of stretching
         // this column (which would also stretch wrapped text).
@@ -485,7 +499,7 @@ impl MainWindow {
                     },
                     content_w,
                     content_h,
-                    false,
+                    hscroll_should_center(content_w, pane_w),
                     row,
                 ))
                 .into_any();
@@ -834,7 +848,8 @@ impl MainWindow {
 const EQNO_GAP: f32 = 12.0;
 
 fn eqno_should_trail(math_w: f32, tag_w: f32, pane_w: f32) -> bool {
-    pane_w > 1.0 && math_w + tag_w + EQNO_GAP > pane_w
+    // Centering leaves only half the remaining width on the number's side.
+    pane_w > 1.0 && (pane_w - math_w) / 2. < tag_w + EQNO_GAP
 }
 
 fn concat_inline_segs(segs: &[InlineSeg]) -> (String, Vec<std::ops::Range<usize>>) {
@@ -1010,5 +1025,11 @@ mod tests {
         assert!(!super::eqno_should_trail(200.0, 24.0, 0.0));
         assert!(!super::eqno_should_trail(200.0, 24.0, 400.0));
         assert!(super::eqno_should_trail(200.0, 24.0, 220.0));
+    }
+
+    #[test]
+    fn equation_number_needs_a_gap_to_the_right_of_centered_math() {
+        assert!(super::eqno_should_trail(372., 24., 418.));
+        assert!(!super::eqno_should_trail(372., 24., 444.));
     }
 }

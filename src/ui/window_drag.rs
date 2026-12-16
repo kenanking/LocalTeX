@@ -11,6 +11,7 @@ pub(crate) enum WindowDrag {
     Strip {
         start_y: f32,
         start_h: f32,
+        max_h: f32,
     },
     Source {
         start_x: f32,
@@ -32,11 +33,16 @@ impl WindowDrag {
         matches!(self, Self::Strip { .. } | Self::Sidebar { .. })
     }
 
-    pub fn strip_h_for(&self, y: f32, max_h: f32) -> Option<f32> {
-        let Self::Strip { start_y, start_h } = self else {
+    pub fn strip_h_for(&self, y: f32) -> Option<f32> {
+        let Self::Strip {
+            start_y,
+            start_h,
+            max_h,
+        } = self
+        else {
             return None;
         };
-        Some(clamp_strip_h(start_h + (y - start_y), max_h))
+        Some(clamp_strip_h(start_h + (y - start_y), *max_h))
     }
 }
 
@@ -132,6 +138,7 @@ mod tests {
         let strip = WindowDrag::Strip {
             start_y: 0.0,
             start_h: 160.0,
+            max_h: 500.0,
         };
         let source = WindowDrag::Source {
             start_x: 0.0,
@@ -152,15 +159,17 @@ mod tests {
         let drag = WindowDrag::Strip {
             start_y: 10.0,
             start_h: 180.0,
+            max_h: 240.0,
         };
-        let next = drag.strip_h_for(40.0, 500.0).expect("strip");
+        let next = drag.strip_h_for(40.0).expect("strip");
         assert!((next - 210.0).abs() < 0.5, "got {next}");
+        assert_eq!(drag.strip_h_for(100.), Some(240.));
         assert!(
             WindowDrag::Sidebar {
                 start_x: 0.0,
                 start_w: 200.0
             }
-            .strip_h_for(40.0, 500.0)
+            .strip_h_for(40.0)
             .is_none()
         );
     }

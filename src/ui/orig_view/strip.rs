@@ -16,15 +16,7 @@ use crate::i18n::t;
 pub const STRIP_MIN: f32 = 64.0;
 pub const STRIP_DEFAULT: f32 = 96.0;
 pub const STRIP_AUTO_CAP: f32 = 280.0;
-pub const STRIP_MIN_PREVIEW: f32 = 80.0;
-
-/// Layout budget for the Copy chip row when the snip is Ready.
-/// Not `geom::FILM_H` (overlay filmstrip).
-pub const COPY_RESERVE_H: f32 = 72.0;
-
-pub fn copy_reserve(ready: bool) -> f32 {
-    if ready { COPY_RESERVE_H } else { 0.0 }
-}
+pub const STRIP_MIN_PREVIEW: f32 = 168.0;
 
 pub struct OrigStrip {
     doc: Option<Uuid>,
@@ -56,9 +48,6 @@ pub(crate) struct OrigStripFrame {
     pub copied: bool,
     pub reveal_enabled: bool,
     pub missing: bool,
-    pub img_w: f32,
-    pub img_h: f32,
-    pub pane_w: f32,
     pub strip_h: f32,
     pub max_h: f32,
 }
@@ -76,9 +65,6 @@ impl MainWindow {
             copied,
             reveal_enabled,
             missing,
-            img_w,
-            img_h,
-            pane_w,
             strip_h,
             max_h,
         } = frame;
@@ -100,7 +86,7 @@ impl MainWindow {
                             .bg(rgb(theme::ACCENT)),
                     )
                 })
-                .child(self.orig_strip_handle(strip_h, img_w, img_h, pane_w, max_h, cx))
+                .child(self.orig_strip_handle(strip_h, max_h, cx))
                 .into_any()
         } else {
             let entity = cx.entity();
@@ -206,7 +192,7 @@ impl MainWindow {
                             .bg(rgb(theme::ACCENT)),
                     )
                 })
-                .child(self.orig_strip_handle(strip_h, img_w, img_h, pane_w, max_h, cx))
+                .child(self.orig_strip_handle(strip_h, max_h, cx))
                 .into_any()
         };
 
@@ -223,9 +209,6 @@ impl MainWindow {
     fn orig_strip_handle(
         &self,
         strip_h: f32,
-        img_w: f32,
-        img_h: f32,
-        pane_w: f32,
         max_h: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -248,7 +231,7 @@ impl MainWindow {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     if ev.click_count >= 2 {
-                        let next = auto_strip_h(img_w, img_h, pane_w, max_h);
+                        let next = STRIP_AUTO_CAP.min(max_h);
                         this.state.update(cx, |s, cx| {
                             s.prefs.orig_strip_h = next;
                             s.persist_prefs();
@@ -258,6 +241,7 @@ impl MainWindow {
                         this.window_drag = Some(WindowDrag::Strip {
                             start_y: f32::from(ev.position.y),
                             start_h: strip_h,
+                            max_h,
                         });
                     }
                     cx.stop_propagation();
@@ -267,23 +251,21 @@ impl MainWindow {
     }
 }
 
-pub fn auto_strip_h(img_w: f32, img_h: f32, pane_w: f32, max_h: f32) -> f32 {
-    let natural = if img_w <= 0.0 {
-        STRIP_DEFAULT
-    } else {
-        pane_w * img_h / img_w
-    };
-    clamp_strip_h(natural, STRIP_AUTO_CAP.min(max_h))
-}
-
 pub fn clamp_strip_h(h: f32, max_h: f32) -> f32 {
     let lo = STRIP_MIN.min(max_h);
     let hi = max_h.max(lo);
     h.clamp(lo, hi)
 }
 
-pub fn max_strip_h(workspace_h: f32, copy_h: f32) -> f32 {
-    (workspace_h - copy_h - STRIP_MIN_PREVIEW - 24.0).max(STRIP_MIN)
+pub fn max_strip_h(workspace_h: f32, copy_h: f32, img_w: f32, img_h: f32, pane_w: f32) -> f32 {
+    // The strip includes 12 px above the image and a 1 px border on each side.
+    let fitted = if img_w > 0. {
+        ((pane_w - 2.) * img_h / img_w).ceil() + 14.
+    } else {
+        STRIP_DEFAULT
+    };
+    let budget = workspace_h - copy_h - STRIP_MIN_PREVIEW - 24.;
+    fitted.min(budget).max(STRIP_MIN)
 }
 
 #[cfg(test)]
@@ -292,28 +274,17 @@ mod tests {
 
     #[test]
     fn wide_image_auto_height_near_natural() {
-        let h = auto_strip_h(1800.0, 220.0, 700.0, 500.0);
-        assert!((h - 86.0).abs() < 2.0, "got {h}");
-        assert!(h >= STRIP_MIN);
-        assert!(h < 140.0);
-    }
-
-    #[test]
-    fn tall_image_hits_auto_cap() {
-        let h = auto_strip_h(900.0, 1280.0, 700.0, 500.0);
-        assert_eq!(h, STRIP_AUTO_CAP);
+        assert_eq!(max_strip_h(488., 72., 757., 107., 536.), 90.);
     }
 
     #[test]
     fn tall_image_respects_tight_max_h() {
-        let h = auto_strip_h(900.0, 1280.0, 700.0, 200.0);
-        assert!(h <= 200.0);
-        assert!(h >= STRIP_MIN);
+        assert_eq!(max_strip_h(488., 72., 900., 1280., 700.), 224.);
     }
 
     #[test]
     fn unknown_image_uses_default() {
-        let h = auto_strip_h(0.0, 100.0, 700.0, 500.0);
+        let h = max_strip_h(488., 72., 0., 0., 700.);
         assert_eq!(h, STRIP_DEFAULT);
     }
 
@@ -338,26 +309,12 @@ mod tests {
     }
 
     #[test]
-    fn max_strip_h_short_window_stays_min() {
-        assert!(max_strip_h(200.0, copy_reserve(true)) >= STRIP_MIN);
-        assert_eq!(max_strip_h(200.0, copy_reserve(true)), STRIP_MIN);
-    }
-
-    #[test]
-    fn copy_reserve_is_72_when_ready() {
-        assert!((copy_reserve(true) - COPY_RESERVE_H).abs() < 0.5);
-        assert!((copy_reserve(false) - 0.0).abs() < 0.5);
-    }
-
-    #[test]
-    fn max_strip_h_uses_copy_reserve_constant() {
-        assert_eq!(max_strip_h(200.0, copy_reserve(true)), STRIP_MIN);
-        assert!(max_strip_h(200.0, copy_reserve(true)) >= STRIP_MIN);
-    }
-
-    #[test]
-    fn max_strip_h_uses_workspace_budget() {
-        assert_eq!(max_strip_h(456.0, copy_reserve(true)), 280.0);
+    fn minimum_window_preserves_result_space() {
+        let h = max_strip_h(328., 72., 757., 107., 436.);
+        assert_eq!(h, STRIP_MIN);
+        assert_eq!(328. - h - 72. - 24., STRIP_MIN_PREVIEW);
+        assert_eq!(max_strip_h(296., 72., 757., 107., 436.), STRIP_MIN);
+        assert_eq!(max_strip_h(328., 0., 900., 1280., 436.), 136.);
     }
 
     #[test]

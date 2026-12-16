@@ -4,8 +4,8 @@ use gpui::{
     App, AvailableSpace, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, Font, GlobalElementId, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    SharedString, Size, Style, TextAlign, TextRun, UTF16Selection, Window, WrappedLine, actions,
-    div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    ScrollHandle, SharedString, Size, Style, TextAlign, TextRun, UTF16Selection, Window,
+    WrappedLine, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
 use super::text_buffer::TextBuffer;
@@ -39,6 +39,8 @@ const UNDO_CAP: usize = 64;
 
 pub struct SourceEditor {
     focus_handle: FocusHandle,
+    pub(super) scroll: ScrollHandle,
+    reveal_cursor: bool,
     buf: TextBuffer,
     last_lines: Vec<(usize, WrappedLine)>,
     last_bounds: Option<Bounds<Pixels>>,
@@ -54,6 +56,8 @@ impl SourceEditor {
         let m = ContentFontSize::Medium.metrics();
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
+            scroll: ScrollHandle::new(),
+            reveal_cursor: false,
             buf: TextBuffer::new(),
             last_lines: Vec::new(),
             last_bounds: None,
@@ -89,11 +93,13 @@ impl SourceEditor {
 
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.buf.content = text.into();
-        let len = self.buf.content.len();
-        self.buf.selected_range = len..len;
+        self.buf.move_to(0);
+        self.buf.selection_reversed = false;
         self.buf.marked_range = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.scroll.set_offset(Point::default());
+        self.reveal_cursor = false;
         cx.notify();
     }
 
@@ -103,6 +109,7 @@ impl SourceEditor {
         };
         self.redo_stack.push(self.buf.content.to_string());
         self.buf.content = prev.into();
+        self.reveal_cursor = true;
         self.buf.marked_range = None;
         self.buf.selection_reversed = false;
         let len = self.buf.content.len();
@@ -116,6 +123,7 @@ impl SourceEditor {
         };
         self.undo_stack.push(self.buf.content.to_string());
         self.buf.content = next.into();
+        self.reveal_cursor = true;
         self.buf.marked_range = None;
         self.buf.selection_reversed = false;
         let len = self.buf.content.len();
@@ -265,6 +273,7 @@ impl SourceEditor {
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.buf.move_to(offset);
+        self.reveal_cursor = true;
         cx.notify();
     }
 
@@ -343,6 +352,7 @@ impl SourceEditor {
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.buf.select_to(offset);
+        self.reveal_cursor = true;
         cx.notify();
     }
 }
@@ -391,6 +401,7 @@ impl EntityInputHandler for SourceEditor {
     ) {
         self.push_undo();
         self.buf.replace_text(range_utf16, new_text);
+        self.reveal_cursor = true;
         cx.notify();
     }
 
@@ -405,6 +416,7 @@ impl EntityInputHandler for SourceEditor {
         self.push_undo();
         self.buf
             .replace_and_mark(range_utf16, new_text, new_selected_range_utf16);
+        self.reveal_cursor = true;
         cx.notify();
     }
 
@@ -682,6 +694,18 @@ impl Element for FieldElement {
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
         {
+            let input = self.input.read(cx);
+            if input.reveal_cursor {
+                let viewport = input.scroll.bounds();
+                let above = viewport.top() + px(4.) - cursor.bounds.top();
+                let below = cursor.bounds.bottom() + px(4.) - viewport.bottom();
+                if above > px(0.) || below > px(0.) {
+                    let mut offset = input.scroll.offset();
+                    offset.y += above.max(px(0.)) - below.max(px(0.));
+                    input.scroll.set_offset(offset);
+                    window.request_animation_frame();
+                }
+            }
             window.paint_quad(cursor);
         }
         let lines = std::mem::take(&mut prepaint.lines);
@@ -690,6 +714,7 @@ impl Element for FieldElement {
             input.last_lines = lines;
             input.last_bounds = Some(bounds);
             input.last_line_height = line_height;
+            input.reveal_cursor = false;
             let _ = height;
         });
     }
@@ -743,7 +768,6 @@ impl Render for SourceEditor {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
             .min_w_0()
-            .pb(px(52.))
             .text_size(px(self.font_px))
             .line_height(px(self.line_px))
             .font_family(theme::SOURCE_FONT)
