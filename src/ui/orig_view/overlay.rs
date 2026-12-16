@@ -1,6 +1,6 @@
 use gpui::{
-    Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollWheelEvent, SharedString, Window, canvas, div, img, prelude::*, px, rgb, rgba, svg,
+    Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent,
+    SharedString, Window, canvas, div, img, prelude::*, px, rgb, rgba, svg,
 };
 use uuid::Uuid;
 
@@ -216,7 +216,7 @@ impl MainWindow {
                 cx,
             ))
             .child(nav_disc("orig-next", IconKind::Expand, false, at_end, cx))
-            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
                 let dy: f32 = ev.delta.pixel_delta(window.line_height()).y.into();
                 if dy.abs() < 0.2 {
                     return;
@@ -403,7 +403,7 @@ impl MainWindow {
                     .min_w_0()
                     .overflow_x_hidden()
                     .track_scroll(&self.orig.film)
-                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
                         let delta = ev.delta.pixel_delta(window.line_height());
                         let dx: f32 = delta.x.into();
                         let dy: f32 = delta.y.into();

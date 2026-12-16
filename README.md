@@ -43,11 +43,11 @@ Application packages include the OCR models for offline recognition.
 
 ## For developers
 
-LocalTeX is a single Rust package built with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Recognition uses local ONNX models: PP-DocLayoutV2 + UniRec-0.1B for images, and a separate stroke-based model for the drawing board.
+LocalTeX is a single Rust package built with [GPUI](https://github.com/zed-industries/gpui). Recognition uses local ONNX models: PP-DocLayoutV2 + UniRec-0.1B for images, and a separate stroke-based model for the drawing board.
 
 - [Development guide](docs/development.md): prerequisites, build/run commands, model setup, checks, packaging, and project layout.
 - [Agent guide](AGENTS.md): project conventions and platform constraints.
 
 ## License
 
-LocalTeX is [MIT licensed](LICENSE). Built with [GPUI](https://github.com/zed-industries/zed), [ONNX Runtime](https://github.com/microsoft/onnxruntime), [xcap](https://github.com/nashaofu/xcap), and [RaTeX](https://crates.io/crates/ratex-svg). Dependencies and model weights retain their respective licenses.
+LocalTeX is [MIT licensed](LICENSE). Built with [GPUI](https://github.com/zed-industries/gpui), [ONNX Runtime](https://github.com/microsoft/onnxruntime), [xcap](https://github.com/nashaofu/xcap), and [RaTeX](https://crates.io/crates/ratex-svg). Dependencies and model weights retain their respective licenses.

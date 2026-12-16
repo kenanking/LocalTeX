@@ -345,7 +345,7 @@ impl MainWindow {
                     cx.notify();
                 }
             }))
-            .on_scroll_wheel(move |_, _, cx| {
+            .on_scroll(move |_, _, cx| {
                 cx.notify(view);
             })
             .child(rows);

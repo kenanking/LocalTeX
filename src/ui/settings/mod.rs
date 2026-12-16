@@ -281,7 +281,7 @@ impl SettingsPane {
                             .h_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            .on_scroll_wheel(move |_, _, cx| cx.notify(view))
+                            .on_scroll(move |_, _, cx| cx.notify(view))
                             .flex()
                             .flex_col()
                             .items_center()

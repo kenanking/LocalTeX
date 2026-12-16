@@ -130,14 +130,6 @@ impl ThumbDragCatcher {
     }
 }
 
-impl IntoElement for ThumbDragCatcher {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for ThumbDragCatcher {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -411,7 +403,7 @@ pub fn h_scroll_pane(
         .overflow_x_hidden()
         .track_scroll(&handle)
         .when(center, |d| d.flex().justify_center())
-        .on_scroll_wheel({
+        .on_scroll({
             let handle = handle.clone();
             move |event, window, cx| {
                 let delta = event.delta.pixel_delta(window.line_height());

@@ -1,7 +1,4 @@
-use gpui::{
-    App, Bounds, Element, Entity, GlobalElementId, IntoElement, LayoutId, MouseButton, Style,
-    Window,
-};
+use gpui::{App, Bounds, Element, Entity, GlobalElementId, LayoutId, MouseButton, Style, Window};
 
 use super::main_window::MainWindow;
 use super::orig_view::clamp_strip_h;
@@ -48,14 +45,6 @@ impl WindowDrag {
 
 pub(crate) struct WindowDragCatcher {
     pub view: Entity<MainWindow>,
-}
-
-impl IntoElement for WindowDragCatcher {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for WindowDragCatcher {

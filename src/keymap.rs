@@ -2,11 +2,19 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers as HotMods};
-use gpui::{App, KeyBinding, Keystroke};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem};
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{
     Capture, CopyExport, DeleteSelected, OpenSettings, PasteSnip, StartDraw, UploadImage,
+};
+
+const HOST_OS: OperatingSystem = if cfg!(target_os = "windows") {
+    OperatingSystem::Windows
+} else if cfg!(target_os = "macos") {
+    OperatingSystem::Mac
+} else {
+    OperatingSystem::Linux
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -209,14 +217,14 @@ pub fn is_customized(over: &Overrides, id: ShortcutId) -> bool {
 }
 
 pub fn normalize(raw: &str) -> Result<String, AssignError> {
-    let ks = Keystroke::parse(raw).map_err(|_| AssignError::Invalid)?;
+    let ks = Keystroke::parse_with_os(raw, HOST_OS).map_err(|_| AssignError::Invalid)?;
     if matches!(
         ks.key.as_str(),
         "control" | "shift" | "alt" | "platform" | "fn" | "function"
     ) {
         return Err(AssignError::ModifierOnly);
     }
-    Ok(ks.unparse())
+    Ok(ks.unparse(HOST_OS))
 }
 
 pub fn assign(
@@ -260,7 +268,7 @@ pub fn reset(over: &mut Overrides) {
 }
 
 pub fn chips(chord: &str) -> Vec<String> {
-    let Ok(ks) = Keystroke::parse(chord) else {
+    let Ok(ks) = Keystroke::parse_with_os(chord, HOST_OS) else {
         return vec![chord.to_string()];
     };
     let mut out = Vec::new();
@@ -298,7 +306,7 @@ pub fn chips(chord: &str) -> Vec<String> {
 }
 
 pub fn to_global_hotkey(chord: &str) -> Option<HotKey> {
-    let ks = Keystroke::parse(chord).ok()?;
+    let ks = Keystroke::parse_with_os(chord, HOST_OS).ok()?;
     let mut mods = HotMods::empty();
     if ks.modifiers.control {
         mods |= HotMods::CONTROL;
@@ -358,9 +366,6 @@ pub fn apply(cx: &mut App, over: &Overrides) {
         let Some(chord) = effective(over, spec.id) else {
             continue;
         };
-        if Keystroke::parse(&chord).is_err() {
-            continue;
-        }
         bind_catalog(cx, spec, &chord);
     }
     crate::ui::search_field::bind_keys(cx);
@@ -368,29 +373,21 @@ pub fn apply(cx: &mut App, over: &Overrides) {
 }
 
 fn bind_catalog(cx: &mut App, spec: &Spec, chord: &str) {
-    match spec.id {
-        ShortcutId::Capture => {
-            cx.bind_keys([KeyBinding::new(chord, Capture, spec.context)]);
-        }
-        ShortcutId::Show => {}
-        ShortcutId::Upload => {
-            cx.bind_keys([KeyBinding::new(chord, UploadImage, spec.context)]);
-        }
-        ShortcutId::Paste => {
-            cx.bind_keys([KeyBinding::new(chord, PasteSnip, spec.context)]);
-        }
-        ShortcutId::Draw => {
-            cx.bind_keys([KeyBinding::new(chord, StartDraw, spec.context)]);
-        }
-        ShortcutId::Copy => {
-            cx.bind_keys([KeyBinding::new(chord, CopyExport, spec.context)]);
-        }
-        ShortcutId::Delete => {
-            cx.bind_keys([KeyBinding::new(chord, DeleteSelected, spec.context)]);
-        }
-        ShortcutId::Settings => {
-            cx.bind_keys([KeyBinding::new(chord, OpenSettings, spec.context)]);
-        }
+    let action: Box<dyn Action> = match spec.id {
+        ShortcutId::Capture => Box::new(Capture),
+        ShortcutId::Show => return,
+        ShortcutId::Upload => Box::new(UploadImage),
+        ShortcutId::Paste => Box::new(PasteSnip),
+        ShortcutId::Draw => Box::new(StartDraw),
+        ShortcutId::Copy => Box::new(CopyExport),
+        ShortcutId::Delete => Box::new(DeleteSelected),
+        ShortcutId::Settings => Box::new(OpenSettings),
+    };
+    let context = spec
+        .context
+        .map(|s| KeyBindingContextPredicate::parse(s).unwrap().into());
+    if let Ok(binding) = KeyBinding::load(chord, action, context, false, None, cx) {
+        cx.bind_keys([binding]);
     }
 }
 
@@ -453,7 +450,7 @@ pub(crate) struct ChordParts {
 /// Split a catalog chord for OS matching. Requires at least one modifier.
 #[cfg(any(test, target_os = "windows"))]
 pub(crate) fn chord_parts(chord: &str) -> Option<ChordParts> {
-    let ks = Keystroke::parse(chord).ok()?;
+    let ks = Keystroke::parse_with_os(chord, HOST_OS).ok()?;
     if !(ks.modifiers.control || ks.modifiers.alt || ks.modifiers.shift || ks.modifiers.platform) {
         return None;
     }
@@ -591,6 +588,18 @@ mod tests {
     fn normalize_rejects_modifier_only() {
         assert_eq!(normalize("ctrl"), Err(AssignError::ModifierOnly));
         assert_eq!(normalize("Ctrl-Shift-S").unwrap(), "ctrl-shift-s");
+    }
+
+    #[test]
+    fn saved_platform_shortcuts_use_native_modifier_names() {
+        let saved = String::from("cmd-shift-v");
+        let chord = normalize(&saved).unwrap();
+        #[cfg(target_os = "windows")]
+        assert_eq!(chord, "win-shift-v");
+        #[cfg(target_os = "linux")]
+        assert_eq!(chord, "super-shift-v");
+        assert_eq!(normalize(&chord).unwrap(), chord);
+        assert_eq!(to_global_hotkey(&chord), to_global_hotkey(&saved));
     }
 
     #[test]

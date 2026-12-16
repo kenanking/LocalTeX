@@ -42,7 +42,7 @@ pub(crate) fn intercept_recording(
             });
             return;
         }
-        let chord = event.keystroke.unparse();
+        let chord = event.keystroke.unparse(cx.platform_info().os);
         state.update(cx, |s, cx| {
             let _ = s.bind_shortcut(id, chord, cx);
         });

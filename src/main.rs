@@ -123,11 +123,10 @@ fn run(mut seat: instance::Seat) {
             cx.on_action(move |_: &QuitApp, cx| {
                 quit_state.update(cx, |state, cx| state.request_quit(cx));
             });
-            if startup_mode == StartupMode::Interactive {
-                open_main_window(state.clone(), cfg!(target_os = "windows"), cx)
-                    .expect("open main window");
-            }
             state.update(cx, |state, cx| {
+                if startup_mode == StartupMode::Interactive {
+                    state.open_main(true, cx);
+                }
                 state.start_model_inspect(cx);
                 state.bootstrap_store(startup_mode == StartupMode::Interactive, cx);
             });
@@ -147,9 +146,6 @@ fn run(mut seat: instance::Seat) {
                 desktop::rebind_globals(&state.prefs.shortcuts);
             });
             state::pump_desktop_events(state.clone(), rx, cx);
-            if startup_mode == StartupMode::Interactive {
-                cx.activate(true);
-            }
         });
 }
 
@@ -157,12 +153,9 @@ pub(crate) fn open_main_window(
     state: Entity<AppState>,
     activate: bool,
     cx: &mut App,
-) -> anyhow::Result<()> {
-    if state.read(cx).has_main_window() {
-        return Ok(());
-    }
+) -> gpui::Task<anyhow::Result<gpui::WindowHandle<MainWindow>>> {
     let bounds = Bounds::centered(None, size(px(800.), px(560.)), cx);
-    let handle = cx.open_window(
+    cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -179,21 +172,8 @@ pub(crate) fn open_main_window(
             window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         },
-        {
-            let state = state.clone();
-            move |window, cx| cx.new(|cx| MainWindow::new(state, window, cx))
-        },
-    )?;
-    #[cfg(target_os = "windows")]
-    crate::desktop::attach_main_window();
-    state.update(cx, |state, cx| {
-        state.open_main(handle);
-        state.boot_selected(cx);
-    });
-    if activate {
-        crate::desktop::focus_new_main(handle, cx)?;
-    }
-    Ok(())
+        move |window, cx| cx.new(|cx| MainWindow::new(state, window, cx)),
+    )
 }
 
 #[cfg(target_os = "linux")]

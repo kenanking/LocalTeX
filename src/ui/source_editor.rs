@@ -512,13 +512,6 @@ struct PrepaintState {
     height: Pixels,
 }
 
-impl IntoElement for FieldElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for FieldElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;

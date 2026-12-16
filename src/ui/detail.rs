@@ -266,7 +266,7 @@ impl MainWindow {
                                         cx.notify(view);
                                     }
                                 })
-                                .on_scroll_wheel({
+                                .on_scroll({
                                     let view = cx.entity_id();
                                     move |_, _, cx| {
                                         cx.notify(view);

@@ -8,8 +8,7 @@ use std::rc::Rc;
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, SharedString, StyledText, TextLayout, Window, fill, point, prelude::*,
-    rgb,
+    MouseUpEvent, Pixels, SharedString, StyledText, TextLayout, Window, fill, point, rgb,
 };
 
 use super::theme;
@@ -191,14 +190,6 @@ pub struct SelectableText {
     para_text: SharedString,
     seg_start: usize,
     sel: Rc<RefCell<PreviewSel>>,
-}
-
-impl IntoElement for SelectableText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for SelectableText {

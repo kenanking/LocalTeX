@@ -71,10 +71,6 @@ impl MainWindowState {
         matches!(self, Self::Open { visible: true, .. })
     }
 
-    fn is_opening(&self) -> bool {
-        matches!(self, Self::Opening)
-    }
-
     fn set_visible(&mut self, visible: bool) {
         if let Self::Open { visible: slot, .. } = self {
             *slot = visible;
@@ -359,7 +355,15 @@ impl AppState {
                 });
                 return;
             }
-            cx.update(|cx| cx.quit());
+            cx.update(|cx| {
+                // Closing the last HWND quits GPUI while AccessKit's thread-local state is alive.
+                #[cfg(target_os = "windows")]
+                if let Some(handle) = cx.windows().first() {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    return;
+                }
+                cx.quit();
+            });
         })
         .detach();
     }
@@ -467,11 +471,44 @@ impl AppState {
         self.main_window.handle().is_some()
     }
 
-    pub(crate) fn open_main(&mut self, handle: WindowHandle<MainWindow>) {
-        self.main_window = MainWindowState::Open {
-            handle,
-            visible: true,
-        };
+    pub(crate) fn open_main(&mut self, startup: bool, cx: &mut Context<Self>) {
+        if !matches!(self.main_window, MainWindowState::Closed) {
+            return;
+        }
+        self.main_window = MainWindowState::Opening;
+        let activate = !startup || cfg!(target_os = "windows");
+        let opening = crate::open_main_window(cx.entity(), activate, cx);
+        cx.spawn(async move |this, cx| {
+            let handle = match opening.await {
+                Ok(handle) => handle,
+                Err(err) => {
+                    eprintln!("{APP_SLUG}: open main window: {err:#}");
+                    let _ = this.update(cx, |state, cx| {
+                        state.main_window = MainWindowState::Closed;
+                        state.flash_error(t("err.open_main"), cx);
+                    });
+                    return;
+                }
+            };
+            #[cfg(target_os = "windows")]
+            crate::desktop::attach_main_window();
+            let _ = this.update(cx, |state, cx| {
+                state.main_window = MainWindowState::Open {
+                    handle,
+                    visible: true,
+                };
+                state.boot_selected(cx);
+            });
+            cx.update(|cx| {
+                if activate && let Err(err) = crate::desktop::focus_new_main(handle, cx) {
+                    eprintln!("{APP_SLUG}: focus main window: {err:#}");
+                }
+                if startup {
+                    cx.activate(true);
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn select_delta(&mut self, delta: isize, cx: &mut Context<Self>) {

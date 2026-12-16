@@ -15,14 +15,6 @@ pub(super) struct ButtonElement {
     pub(super) enabled: bool,
 }
 
-impl IntoElement for ButtonElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui::Element for ButtonElement {
     type RequestLayoutState = <gpui::Stateful<gpui::Div> as gpui::Element>::RequestLayoutState;
     type PrepaintState = <gpui::Stateful<gpui::Div> as gpui::Element>::PrepaintState;

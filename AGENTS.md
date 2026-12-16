@@ -33,7 +33,7 @@ CI also runs `cargo clippy --all-targets -- -D warnings`. Report checks and plat
 - `cx.spawn` runs on the UI thread. Put OCR, capture, image work, and disk access in `cx.background_spawn`.
 - GPUI tasks are cancelled when dropped; await, store, or explicitly detach work that must continue.
 - Render paths use prepared in-memory state: no I/O, model loading, subprocesses, blocking locks, or full-library scans.
-- Use APIs available at the Zed revision pinned in `Cargo.toml`. Here, `svg().path(...)` also requires `text_color` to paint.
+- Use APIs from the GPUI release in `Cargo.lock`. Here, `svg().path(...)` also requires `text_color` to paint.
 - Focusable mouse-down targets inside the history sidebar must stop propagation or the sidebar steals focus.
 
 ## Platform traps

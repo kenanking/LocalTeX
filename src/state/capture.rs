@@ -4,9 +4,9 @@ use std::time::Duration;
 use gpui::{AppContext, Context, Window};
 use image::RgbaImage;
 
+use super::AppState;
 use super::intake::{IMAGE_EXTS, is_ingest_image_path};
 use super::session::Capture;
-use super::{AppState, MainWindowState};
 use crate::i18n::t;
 use crate::identity::APP_SLUG;
 
@@ -299,20 +299,7 @@ impl AppState {
         self.main_window.set_visible(true);
         self.hidden_media_release_task = None;
         if self.main_window.handle().is_none() {
-            if self.main_window.is_opening() {
-                return;
-            }
-            self.main_window = MainWindowState::Opening;
-            let state = cx.entity();
-            cx.defer(move |cx| {
-                if let Err(err) = crate::open_main_window(state.clone(), true, cx) {
-                    eprintln!("{APP_SLUG}: open main window: {err:#}");
-                    state.update(cx, |state, cx| {
-                        state.main_window = MainWindowState::Closed;
-                        state.flash_error(t("err.open_main"), cx);
-                    });
-                }
-            });
+            self.open_main(false, cx);
             return;
         }
         self.boot_selected(cx);
