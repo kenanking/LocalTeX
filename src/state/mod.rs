@@ -355,15 +355,11 @@ impl AppState {
                 });
                 return;
             }
-            cx.update(|cx| {
-                // Closing the last HWND quits GPUI while AccessKit's thread-local state is alive.
-                #[cfg(target_os = "windows")]
-                if let Some(handle) = cx.windows().first() {
-                    let _ = handle.update(cx, |_, window, _| window.remove_window());
-                    return;
-                }
-                cx.quit();
-            });
+            // Deactivate AccessKit before thread teardown, keeping the HWND valid until
+            // the app quit hook has disconnected UI Automation providers.
+            #[cfg(target_os = "windows")]
+            crate::desktop::hide_main_to_tray();
+            cx.update(|cx| cx.quit());
         })
         .detach();
     }
