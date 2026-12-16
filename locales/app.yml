@@ -448,6 +448,9 @@ detail.updating:
 detail.edit_source:
   en: Edit source
   zh-CN: 编辑源码
+detail.confidence:
+  en: Confidence
+  zh-CN: 置信度
 detail.copy:
   en: Copy
   zh-CN: 复制

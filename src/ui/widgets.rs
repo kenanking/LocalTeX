@@ -785,7 +785,8 @@ pub fn copy_chip(
 pub fn ocr_bar_label(meta: OcrMeta) -> String {
     match meta.confidence {
         Some(confidence) => format!(
-            "{}% · {:.2} s",
+            "{} {}% · {:.2} s",
+            t("detail.confidence"),
             (confidence * 100.0).round() as i32,
             meta.elapsed_s
         ),
@@ -808,8 +809,8 @@ pub fn ocr_meta_bar(meta: OcrMeta) -> impl IntoElement {
         row = row.child(
             div()
                 .flex_1()
+                .min_w_0()
                 .h(px(4.))
-                .flex_shrink_0()
                 .rounded_full()
                 .bg(rgb(theme::BG_SUNKEN))
                 .overflow_hidden()
@@ -825,6 +826,7 @@ pub fn ocr_meta_bar(meta: OcrMeta) -> impl IntoElement {
     row.child(
         div()
             .flex_shrink_0()
+            .whitespace_nowrap()
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(label),
@@ -850,7 +852,10 @@ mod tests {
             elapsed_s: 0.41,
             confidence: Some(0.72),
         };
-        assert_eq!(ocr_bar_label(scored), "72% · 0.41 s");
+        assert!(matches!(
+            ocr_bar_label(scored).as_str(),
+            "Confidence 72% · 0.41 s" | "置信度 72% · 0.41 s"
+        ));
     }
 
     #[test]
