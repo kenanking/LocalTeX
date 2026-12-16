@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Mutex, RwLock};
+use std::sync::{LazyLock, Mutex, RwLock};
 use std::thread;
 
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
@@ -41,7 +41,7 @@ struct LiveMods {
 }
 
 #[derive(Default)]
-struct PhysicalMods {
+struct Modifiers {
     left_ctrl: bool,
     right_ctrl: bool,
     left_alt: bool,
@@ -52,9 +52,16 @@ struct PhysicalMods {
     right_win: bool,
 }
 
-struct HookState {
-    mods: PhysicalMods,
+#[derive(Default)]
+struct KeyState {
+    mods: Modifiers,
     eating: Vec<u16>,
+}
+
+#[derive(Default)]
+struct HookState {
+    physical: KeyState,
+    injected: KeyState,
 }
 
 struct Consider {
@@ -66,19 +73,7 @@ static WIN_CHORDS: RwLock<Vec<WinChord>> = RwLock::new(Vec::new());
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static HOOK: Mutex<Option<isize>> = Mutex::new(None);
 static HOOK_TX: Mutex<Option<Sender<DesktopCmd>>> = Mutex::new(None);
-static HOOK_STATE: Mutex<HookState> = Mutex::new(HookState {
-    mods: PhysicalMods {
-        left_ctrl: false,
-        right_ctrl: false,
-        left_alt: false,
-        right_alt: false,
-        left_shift: false,
-        right_shift: false,
-        left_win: false,
-        right_win: false,
-    },
-    eating: Vec::new(),
-});
+static HOOK_STATE: LazyLock<Mutex<HookState>> = LazyLock::new(|| Mutex::new(HookState::default()));
 
 fn gpui_key_to_vk(key: &str) -> Option<u16> {
     if key.len() == 1 {
@@ -113,7 +108,7 @@ fn gpui_key_to_vk(key: &str) -> Option<u16> {
     })
 }
 
-impl PhysicalMods {
+impl Modifiers {
     fn update(&mut self, vk: u16, down: bool) {
         match vk {
             v if v == VK_CONTROL.0 || v == VK_LCONTROL.0 => self.left_ctrl = down,
@@ -157,12 +152,12 @@ fn consider_event(
     grabs: &[WinChord],
     state: &mut HookState,
 ) -> Consider {
-    if injected {
-        return Consider {
-            eat: false,
-            cmd: None,
-        };
-    }
+    // A remapper can send a whole chord, but its key-ups must not release physical keys.
+    let state = if injected {
+        &mut state.injected
+    } else {
+        &mut state.physical
+    };
     state.mods.update(vk, !is_up);
     if is_up {
         state.eating.retain(|key| *key != vk);
@@ -297,10 +292,12 @@ unsafe extern "system" fn chord_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
 
 fn dispatch_chord(lparam: LPARAM) -> bool {
     let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+    if info.flags.contains(LLKHF_LOWER_IL_INJECTED) {
+        return false;
+    }
     let vk = info.vkCode as u16;
     let is_up = info.flags.contains(LLKHF_UP);
-    let injected =
-        info.flags.contains(LLKHF_INJECTED) || info.flags.contains(LLKHF_LOWER_IL_INJECTED);
+    let injected = info.flags.contains(LLKHF_INJECTED);
     let grabs = match WIN_CHORDS.read() {
         Ok(g) => g,
         Err(poisoned) => poisoned.into_inner(),
@@ -331,9 +328,7 @@ fn dispatch_chord(lparam: LPARAM) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        HookState, PhysicalMods, WIN_CHORDS, WinChord, consider_event, gpui_key_to_vk, set_chords,
-    };
+    use super::{HookState, WIN_CHORDS, WinChord, consider_event, gpui_key_to_vk, set_chords};
     use crate::desktop::DesktopCmd;
 
     const VK_L: u16 = 0x4C;
@@ -377,16 +372,9 @@ mod tests {
         }
     }
 
-    fn state() -> HookState {
-        HookState {
-            mods: PhysicalMods::default(),
-            eating: Vec::new(),
-        }
-    }
-
     #[test]
     fn overlapping_chords_each_fire_once_until_their_own_keyup() {
-        let mut state = state();
+        let mut state = HookState::default();
         send(&mut state, LCTRL, false, false);
         send(&mut state, LALT, false, false);
         assert_eq!(
@@ -440,7 +428,7 @@ mod tests {
 
     #[test]
     fn bare_l_does_not_fire_or_eat() {
-        let mut state = state();
+        let mut state = HookState::default();
         let r = send(&mut state, VK_L, false, false);
         assert!(r.cmd.is_none());
         assert!(!r.eat);
@@ -448,7 +436,7 @@ mod tests {
 
     #[test]
     fn physical_ctrl_alt_l_fires_once_until_keyup() {
-        let mut state = state();
+        let mut state = HookState::default();
         send(&mut state, LCTRL, false, false);
         send(&mut state, LALT, false, false);
         let down = send(&mut state, VK_L, false, false);
@@ -467,7 +455,7 @@ mod tests {
 
     #[test]
     fn injected_alt_pair_then_bare_l_does_not_fire() {
-        let mut state = state();
+        let mut state = HookState::default();
         send(&mut state, LCTRL, false, false);
         send(&mut state, LALT, false, false);
         let first = send(&mut state, VK_L, false, false);
@@ -485,8 +473,8 @@ mod tests {
     }
 
     #[test]
-    fn injected_l_does_not_fire_even_with_mods_down() {
-        let mut state = state();
+    fn injected_l_does_not_use_physical_modifiers() {
+        let mut state = HookState::default();
         send(&mut state, LCTRL, false, false);
         send(&mut state, LALT, false, false);
         let r = send(&mut state, VK_L, false, true);
@@ -495,9 +483,56 @@ mod tests {
     }
 
     #[test]
+    fn injected_ctrl_alt_m_fires_once_per_press() {
+        let mut state = HookState::default();
+        for _ in 0..2 {
+            send(&mut state, LCTRL, false, true);
+            send(&mut state, LALT, false, true);
+            let down = send(&mut state, VK_M, false, true);
+            assert_eq!(down.cmd, Some(DesktopCmd::Capture));
+            assert!(down.eat);
+            let repeat = send(&mut state, VK_M, false, true);
+            assert!(repeat.cmd.is_none());
+            assert!(repeat.eat);
+            send(&mut state, VK_M, true, true);
+            send(&mut state, LALT, true, true);
+            send(&mut state, LCTRL, true, true);
+        }
+        let bare = send(&mut state, VK_M, false, true);
+        assert!(bare.cmd.is_none());
+        assert!(!bare.eat);
+    }
+
+    #[test]
+    fn injected_chord_does_not_change_physical_modifiers_or_repeats() {
+        let mut state = HookState::default();
+        send(&mut state, LCTRL, false, true);
+        send(&mut state, LALT, false, true);
+        let bare = send(&mut state, VK_M, false, false);
+        assert!(bare.cmd.is_none());
+        assert!(!bare.eat);
+        send(&mut state, VK_M, true, false);
+
+        send(&mut state, LCTRL, false, false);
+        send(&mut state, LALT, false, false);
+        for injected in [false, true] {
+            let down = send(&mut state, VK_M, false, injected);
+            assert_eq!(down.cmd, Some(DesktopCmd::Capture));
+        }
+        send(&mut state, VK_M, true, true);
+        send(&mut state, LALT, true, true);
+        send(&mut state, LCTRL, true, true);
+        let repeat = send(&mut state, VK_M, false, false);
+        assert!(repeat.cmd.is_none());
+        assert!(repeat.eat);
+        let show = send(&mut state, VK_L, false, false);
+        assert_eq!(show.cmd, Some(DesktopCmd::Show));
+    }
+
+    #[test]
     fn same_key_with_different_modifiers_finds_the_full_chord() {
         let grabs = [show_l(), capture_shift_l()];
-        let mut state = state();
+        let mut state = HookState::default();
         consider_event(LCTRL, false, false, false, &grabs, &mut state);
         consider_event(LSHIFT, false, false, false, &grabs, &mut state);
         let result = consider_event(VK_L, false, false, false, &grabs, &mut state);
@@ -507,7 +542,7 @@ mod tests {
     #[test]
     fn suspended_hook_tracks_modifiers_without_eating_the_chord() {
         let grabs = [show_l()];
-        let mut state = state();
+        let mut state = HookState::default();
         consider_event(LCTRL, false, false, true, &grabs, &mut state);
         consider_event(LALT, false, false, true, &grabs, &mut state);
         let recording = consider_event(VK_L, false, false, true, &grabs, &mut state);
@@ -520,7 +555,7 @@ mod tests {
 
     #[test]
     fn altgr_does_not_match_ctrl_alt_chord() {
-        let mut state = state();
+        let mut state = HookState::default();
         send(&mut state, LCTRL, false, false);
         send(&mut state, RALT, false, false);
         let result = send(&mut state, VK_L, false, false);
@@ -530,7 +565,7 @@ mod tests {
 
     #[test]
     fn releasing_one_control_keeps_the_other_control_down() {
-        let mut state = state();
+        let mut state = HookState::default();
         send(&mut state, LCTRL, false, false);
         send(&mut state, RCTRL, false, false);
         send(&mut state, LCTRL, true, false);
