@@ -24,11 +24,12 @@ pub enum ScrollbarTone {
     Default,
     /// Preview formula / page bars: 8px hit, 3px thumb, lighter fill.
     Subtle,
+    Active,
     /// Dark gallery filmstrip: 6px hit, 2px thumb, white-on-dark.
     OnDark,
 }
 
-/// GPUI 0.2 `overflow_y_scroll` enables wheel scrolling but does not
+/// GPUI `overflow_y_scroll` enables wheel scrolling but does not
 /// paint a native thumb. Overlay this on a `relative` parent that
 /// `track_scroll`s the same handle. Drag is stored in `drag` and applied
 /// from the window `on_mouse_move` (thumbs are too thin to track moves).
@@ -296,6 +297,7 @@ pub fn overlay_scrollbar(
     let (hit_px, bar_px, inset_px, fill) = match tone {
         ScrollbarTone::Default => (12.0, 6.0, 3.0, theme::scrollbar_thumb()),
         ScrollbarTone::Subtle => (8.0, 3.0, 2.5, theme::scrollbar_thumb_subtle()),
+        ScrollbarTone::Active => (8.0, 3.0, 2.5, theme::scrollbar_thumb()),
         ScrollbarTone::OnDark => (6.0, 2.0, 2.0, theme::film_scroll_thumb()),
     };
     let hit = div()
@@ -397,6 +399,17 @@ pub fn h_scroll_pane(
         );
 
     let scroller = div()
+        .on_children_prepainted({
+            // Scroll bounds are measured after the thumb has been rendered.
+            let handle = handle.clone();
+            let max = handle.max_offset().x;
+            let width = handle.bounds().size.width;
+            move |_, window, _| {
+                if handle.max_offset().x != max || handle.bounds().size.width != width {
+                    window.request_animation_frame();
+                }
+            }
+        })
         .id(scroll_id)
         .w_full()
         .min_w_0()
@@ -469,8 +482,12 @@ pub fn h_scroll_pane(
             ScrollAxis::Horizontal,
             handle,
             drag,
-            thumb_visible(hovered, drag, false),
-            ScrollbarTone::Subtle,
+            true,
+            if thumb_visible(hovered, drag, false) {
+                ScrollbarTone::Active
+            } else {
+                ScrollbarTone::Subtle
+            },
         ))
         .into_any()
 }

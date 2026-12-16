@@ -197,6 +197,13 @@ impl MainWindow {
             view,
             state,
         } = toolbar;
+        let editing = matches!(view, View::Library) && self.source_panel.open;
+        let can_edit = editing
+            || (matches!(view, View::Library)
+                && state
+                    .read(cx)
+                    .selected_doc()
+                    .is_some_and(|doc| doc.has_ready_blocks()));
         let tools = div()
             .flex()
             .items_center()
@@ -274,6 +281,21 @@ impl MainWindow {
                 },
             ))
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(theme::TRACK_OFF)))
+            .child(icon_btn(
+                "edit-source",
+                IconKind::Source,
+                format!("{}  Ctrl+E", t("detail.edit_source")),
+                editing,
+                can_edit,
+                {
+                    let entity = cx.entity();
+                    move |window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_source_open(!this.source_panel.open, window, cx);
+                        });
+                    }
+                },
+            ))
             .child(icon_btn(
                 "tool-word",
                 IconKind::Word,

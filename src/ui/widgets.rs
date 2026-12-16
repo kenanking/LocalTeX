@@ -139,6 +139,7 @@ pub enum IconKind {
     Upload,
     Paste,
     Draw,
+    Source,
     Eraser,
     Undo,
     Redo,
@@ -164,6 +165,7 @@ impl IconKind {
             Self::Upload => "icons/upload.svg",
             Self::Paste => "icons/paste.svg",
             Self::Draw => "icons/draw.svg",
+            Self::Source => "icons/source.svg",
             Self::Eraser => "icons/eraser.svg",
             Self::Undo => "icons/undo.svg",
             Self::Redo => "icons/redo.svg",
@@ -183,12 +185,13 @@ impl IconKind {
     }
 
     #[cfg(test)]
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 21] = [
         Self::Library,
         Self::Snip,
         Self::Upload,
         Self::Paste,
         Self::Draw,
+        Self::Source,
         Self::Eraser,
         Self::Undo,
         Self::Redo,

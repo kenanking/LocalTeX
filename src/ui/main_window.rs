@@ -50,7 +50,6 @@ pub(crate) struct PreviewPane {
     pub(crate) hover: bool,
     pub(crate) hscroll_hover: Rc<RefCell<HashSet<String>>>,
     doc: Option<Uuid>,
-    pub(crate) bar_pending: bool,
 }
 
 impl PreviewPane {
@@ -63,7 +62,6 @@ impl PreviewPane {
             hover: false,
             hscroll_hover: Rc::new(RefCell::new(HashSet::new())),
             doc: None,
-            bar_pending: false,
         }
     }
 
@@ -77,21 +75,11 @@ impl PreviewPane {
         self.hover = false;
         self.hscroll_hover.borrow_mut().clear();
         self.doc = Some(doc_id);
-        self.bar_pending = true;
         self.sel.borrow_mut().clear();
     }
 
     pub(crate) fn hscroll_handle(&mut self, key: &str) -> ScrollHandle {
         self.hscrolls.entry(key.to_string()).or_default().clone()
-    }
-
-    pub(crate) fn hscroll_bounds_ready(&self) -> bool {
-        if self.hscrolls.is_empty() {
-            return true;
-        }
-        self.hscrolls
-            .values()
-            .any(|h| f32::from(h.bounds().size.width) > 1.0)
     }
 }
 

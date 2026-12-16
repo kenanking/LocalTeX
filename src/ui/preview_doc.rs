@@ -163,6 +163,10 @@ impl MainWindow {
         };
         let mut col = div()
             .id("preview-doc")
+            .when(
+                matches!(blocks.as_ref(), [PreviewBlock::Display { .. }]),
+                |d| d.my(gpui::auto()),
+            )
             .w_full()
             .max_w(cap)
             .min_w_0()

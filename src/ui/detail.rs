@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use super::main_window::MainWindow;
 use super::orig_view::{
-    OrigStripFrame, clamp_strip_h, max_strip_h, orig_hud_disc, source_done_disc, source_hud_bar,
-    source_hud_disc, source_hud_sep,
+    OrigStripFrame, clamp_strip_h, max_strip_h, source_done_disc, source_hud_bar, source_hud_disc,
+    source_hud_sep,
 };
 use super::scroll::{
     ScrollAxis, ScrollbarTone, overlay_chrome_hovered, overlay_pointer_in_pane, overlay_scrollbar,
@@ -168,10 +168,6 @@ impl MainWindow {
             cx,
         );
 
-        if ready && self.preview.bar_pending && self.preview.hscroll_bounds_ready() {
-            self.preview.bar_pending = false;
-        }
-
         div()
             .flex_1()
             .min_w_0()
@@ -212,114 +208,95 @@ impl MainWindow {
             })
             .when(snap.show_original, |d| d.child(orig))
             .child({
-                let entity = cx.entity();
-                let preview_pane =
-                    div()
-                        .id("preview")
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(theme::BORDER))
-                        .bg(rgb(theme::BG_RAISED))
-                        .overflow_hidden()
-                        .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
-                            let next = overlay_chrome_hovered(
-                                *hovered,
-                                overlay_pointer_in_pane(
-                                    &this.preview.vscroll,
-                                    ScrollAxis::Vertical,
-                                    window.mouse_position(),
-                                ),
-                            );
-                            if this.preview.hover != next {
-                                this.preview.hover = next;
-                                cx.notify();
-                            }
-                        }))
-                        .child(
+                let preview_pane = div()
+                    .id("preview")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .bg(rgb(theme::BG_RAISED))
+                    .overflow_hidden()
+                    .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                        let next = overlay_chrome_hovered(
+                            *hovered,
+                            overlay_pointer_in_pane(
+                                &this.preview.vscroll,
+                                ScrollAxis::Vertical,
+                                window.mouse_position(),
+                            ),
+                        );
+                        if this.preview.hover != next {
+                            this.preview.hover = next;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .id("preview-scroll")
+                            .size_full()
+                            .px(px(pad_x))
+                            .when(stacked, |d| d.py_1())
+                            .when(!stacked, |d| d.py_3())
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .track_scroll(&self.preview.vscroll)
+                            .capture_any_mouse_down({
+                                let sel = self.preview.sel.clone();
+                                let view = cx.entity_id();
+                                move |event, _, cx| {
+                                    if event.button != MouseButton::Left {
+                                        return;
+                                    }
+                                    let mut state = sel.borrow_mut();
+                                    if state.anchor.key.is_empty() {
+                                        return;
+                                    }
+                                    state.clear();
+                                    cx.notify(view);
+                                }
+                            })
+                            .on_scroll({
+                                let view = cx.entity_id();
+                                move |_, _, cx| {
+                                    cx.notify(view);
+                                }
+                            })
+                            .child(preview),
+                    )
+                    .child(overlay_scrollbar(
+                        "y-scroll-thumb",
+                        ScrollAxis::Vertical,
+                        &self.preview.vscroll,
+                        &self.preview.thumb,
+                        self.preview.hover
+                            || !self.preview.hscroll_hover.borrow().is_empty()
+                            || self
+                                .preview
+                                .thumb
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|d| d.vertical),
+                        ScrollbarTone::Subtle,
+                    ))
+                    .when(updating, |d| {
+                        d.child(
                             div()
-                                .id("preview-scroll")
-                                .size_full()
-                                .px(px(pad_x))
-                                .when(stacked, |d| d.py_1())
-                                .when(!stacked, |d| d.py_3())
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .track_scroll(&self.preview.vscroll)
-                                .capture_any_mouse_down({
-                                    let sel = self.preview.sel.clone();
-                                    let view = cx.entity_id();
-                                    move |event, _, cx| {
-                                        if event.button != MouseButton::Left {
-                                            return;
-                                        }
-                                        let mut state = sel.borrow_mut();
-                                        if state.anchor.key.is_empty() {
-                                            return;
-                                        }
-                                        state.clear();
-                                        cx.notify(view);
-                                    }
-                                })
-                                .on_scroll({
-                                    let view = cx.entity_id();
-                                    move |_, _, cx| {
-                                        cx.notify(view);
-                                    }
-                                })
-                                .child(preview),
+                                .absolute()
+                                .bottom(px(8.))
+                                .right(px(12.))
+                                .px_2()
+                                .rounded_sm()
+                                .bg(rgb(theme::BG_RAISED))
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child(t("detail.updating")),
                         )
-                        .child(overlay_scrollbar(
-                            "y-scroll-thumb",
-                            ScrollAxis::Vertical,
-                            &self.preview.vscroll,
-                            &self.preview.thumb,
-                            self.preview.hover
-                                || !self.preview.hscroll_hover.borrow().is_empty()
-                                || self
-                                    .preview
-                                    .thumb
-                                    .borrow()
-                                    .as_ref()
-                                    .is_some_and(|d| d.vertical),
-                            ScrollbarTone::Subtle,
-                        ))
-                        .when(updating, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(8.))
-                                    .right(px(12.))
-                                    .px_2()
-                                    .rounded_sm()
-                                    .bg(rgb(theme::BG_RAISED))
-                                    .text_sm()
-                                    .text_color(rgb(theme::MUTED))
-                                    .child(t("detail.updating")),
-                            )
-                        })
-                        .when(ready && !source_open && self.preview.hover, |d| {
-                            d.child(div().absolute().top(px(8.)).right(px(8.)).child(
-                                orig_hud_disc(
-                                    "edit-source",
-                                    IconKind::Draw,
-                                    t("detail.edit_source"),
-                                    {
-                                        let entity = entity.clone();
-                                        move |_, window, cx| {
-                                            entity.update(cx, |this, cx| {
-                                                this.set_source_open(true, window, cx);
-                                            });
-                                        }
-                                    },
-                                ),
-                            ))
-                        });
+                    });
                 div()
                     .flex()
                     .flex_1()
