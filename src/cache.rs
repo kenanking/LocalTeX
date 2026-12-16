@@ -1,6 +1,5 @@
-//! GPU / CPU media lifetimes. `RenderImage` has no Drop in gpui 0.2 —
-//! atlas tiles leak until `App::drop_image`. SVG `Image` assets need
-//! `ImageSource::remove_asset`.
+//! GPU / CPU media lifetimes. Release `RenderImage` atlas tiles with
+//! `App::drop_image` and SVG `Image` assets with `ImageSource::remove_asset`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;

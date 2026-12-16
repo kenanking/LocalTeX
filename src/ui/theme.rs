@@ -52,12 +52,12 @@ pub fn scrollbar_thumb_subtle() -> Rgba {
     rgb(0xd4d4d8)
 }
 
-/// Translucent gallery scrim (~0.38). gpui 0.2 has no backdrop-filter.
+/// Translucent gallery scrim (~0.38).
 pub fn overlay_scrim() -> Rgba {
     rgba(0x16161c61)
 }
 
-/// Light frost veil for file intake. gpui 0.2 has no backdrop-filter.
+/// Light frost veil for file intake.
 pub fn intake_scrim() -> Rgba {
     rgba(0xf6f5f6c9)
 }

@@ -1,8 +1,5 @@
-//! Windows clipboard image read. GPUI 0.2 only recognizes registered PNG/GIF
-//! and prefers CF_UNICODETEXT when both text and a bitmap are present; Win+Shift+S
-//! / Paint / most apps put CF_DIB, CF_BITMAP, and maybe PNG. Collect candidates
-//! (PNG magic first, then DIB, then HBITMAP) so a bogus preferred format can
-//! fall through to decode.
+//! Try registered image formats, DIBs and HBITMAP in order. GPUI returns
+//! at most one image, which may fail to decode even when another format works.
 
 use std::mem::size_of;
 use std::time::Duration;

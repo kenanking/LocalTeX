@@ -103,8 +103,8 @@ fn send(tx: &Sender<DesktopCmd>, cmd: DesktopCmd) {
     }
 }
 
-/// GPUI 0.2's X11 `write_to_clipboard` only calls `set_text`. Keep a native
-/// `x11-clipboard` connection alive; dropping it kills the setter thread.
+/// GPUI writes only text to X11. Keep the PNG connection alive because
+/// dropping it stops the clipboard owner thread.
 pub fn write_clipboard_png(png: Vec<u8>) -> anyhow::Result<()> {
     thread_local! {
         static CLIP: RefCell<Option<(x11_clipboard::Clipboard, x11_clipboard::Atom)>> =

@@ -617,9 +617,7 @@ fn cpu_line(snap: &SysSnapshot) -> AnyElement {
             )
             .into_owned(),
         ));
-    // Each bar sits in a full-height slot pinned to the bottom: gpui 0.2
-    // `items_end` does not bottom-align flex_1 children here, and without a
-    // shared baseline the bars ragged-hang from the top.
+    // Full-height slots give the flex_1 bars a shared baseline.
     for _ in hist.len()..crate::sysmon::CPU_HIST_LEN {
         graph = graph.child(spark_slot(1., theme::ACCENT));
     }
@@ -673,8 +671,7 @@ fn composition_block(
 ) -> AnyElement {
     let denom = denom.max(1) as f32;
     let cap = px(BAR_H / 2.);
-    // gpui 0.2 `overflow_hidden` clips to a rect, not the rounded track —
-    // round the two end segments instead so the bar keeps pill caps.
+    // GPUI clips overflow to a rectangle. Round the end segments to match the track.
     let visible: Vec<_> = segs
         .into_iter()
         .filter(|(_, _, bytes, _)| *bytes > 0)

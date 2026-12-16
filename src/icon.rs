@@ -121,7 +121,7 @@ pub fn png_bytes(size: u32) -> Result<Vec<u8>, image::ImageError> {
 }
 
 /// Drop a `.desktop` + hicolor icons so the WM can match `WM_CLASS` = `APP_ID`.
-/// GPUI 0.2 has no window-icon API and does not set `_NET_WM_ICON`.
+/// GPUI does not set `_NET_WM_ICON` on X11.
 #[cfg(target_os = "linux")]
 pub fn install_desktop_identity() {
     if let Err(err) = install_desktop_identity_inner() {

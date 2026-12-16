@@ -78,7 +78,7 @@ impl gpui::Element for ButtonElement {
 
 /// Hover card for icon chrome. GPUI already owns delay / placement /
 /// dismissal via `.tooltip()`; this is only the view it asks for.
-/// Adapted from Waku's tooltip surface (no `shadow_md` on gpui 0.2).
+/// Adapted from Waku's tooltip surface.
 pub struct Tooltip {
     label: SharedString,
     preview: Option<SharedString>,
@@ -277,8 +277,7 @@ pub fn icon_btn_sized(
         })
         .tooltip(Tooltip::text(hint))
         .child(
-            // Alpha mask at device DPI, tinted with text_color. Omitting
-            // text_color skips paint entirely (gpui 0.2 `svg` element).
+            // GPUI skips painting the SVG mask without a text color.
             svg()
                 .path(kind.asset_path())
                 .size(size.glyph)

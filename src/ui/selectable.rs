@@ -1,4 +1,4 @@
-//! Read-only mouse selection for preview labels (gpui 0.2 has no TextView).
+//! Read-only mouse selection for preview labels.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

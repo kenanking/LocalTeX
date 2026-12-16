@@ -259,8 +259,6 @@ pub fn decode_clipboard_image(bytes: Vec<u8>) -> anyhow::Result<image::RgbaImage
 }
 
 /// Write PNG bytes to the system clipboard so other apps can paste the image.
-///
-/// GPUI 0.2's X11 `write_to_clipboard` only calls `set_text`.
 pub fn write_clipboard_png(png: Vec<u8>, cx: &mut gpui::App) -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     {
