@@ -28,6 +28,30 @@ impl RgbImg {
             data: vec![fill; (w as usize) * (h as usize) * 3],
         }
     }
+
+    pub fn has_strokes(&self, columns: std::ops::Range<u32>) -> bool {
+        let pixels = self.data.as_chunks::<3>().0;
+        let (w, h) = (self.w as usize, self.h as usize);
+        // Ignore narrow frames. Count edges that continue into a neighboring
+        // row or column, so scattered pixels don't look like strokes.
+        let inset = 2.min(w.min(h) / 8);
+        let start = columns.start as usize + inset;
+        let end = (columns.end as usize).saturating_sub(inset + 1);
+        let edge = |i: usize, j: usize| (0..3).any(|c| pixels[i][c].abs_diff(pixels[j][c]) >= 12);
+        let mut horizontal = 0;
+        let mut vertical = 0;
+        for y in inset..h.saturating_sub(inset + 1) {
+            for x in start..end {
+                let i = y * w + x;
+                horizontal += usize::from(edge(i, i + 1) && edge(i + w, i + w + 1));
+                vertical += usize::from(edge(i, i + w) && edge(i + 1, i + w + 1));
+                if horizontal >= 4 && vertical >= 4 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 /// cv2 COLOR_BGR2GRAY equivalent per pixel.
@@ -170,4 +194,40 @@ pub fn crop_margin(img: &RgbImg) -> RgbImg {
         (y_max + 1) as f32,
     )
     .unwrap_or_else(|| img.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_background_ignores_gradients_frames_and_isolated_noise() {
+        let mut img = RgbImg::blank(100, 60, 255);
+        for (i, pixel) in img.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (x, y) = (i % 100, i / 100);
+            pixel.fill(
+                if !(2..98).contains(&x) || !(2..58).contains(&y) || (x + 11 * y) % 197 == 0 {
+                    0
+                } else {
+                    255 - (y / 3) as u8
+                },
+            );
+        }
+        assert!(!img.has_strokes(0..img.w));
+    }
+
+    #[test]
+    fn tiny_plus_on_light_and_dark_backgrounds_is_not_blank() {
+        for background in [0, 255] {
+            let mut img = RgbImg::blank(1000, 160, background);
+            for i in 0..5 {
+                for pos in [80 * 1000 + 498 + i, (78 + i) * 1000 + 500] {
+                    img.data[pos * 3..pos * 3 + 3].fill(255 - background);
+                }
+            }
+            assert!(img.has_strokes(0..img.w));
+            assert!(!img.has_strokes(0..498));
+            assert!(!img.has_strokes(503..img.w));
+        }
+    }
 }

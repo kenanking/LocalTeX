@@ -280,6 +280,11 @@ pub(super) fn eqno_payload(raw: &str) -> Option<String> {
     }
 }
 
+pub(super) fn is_equation_number(text: &str) -> bool {
+    static NUMBER: OnceLock<Regex> = OnceLock::new();
+    cached_re(&NUMBER, r"^(?:[A-Za-z]\.?)?[0-9]+(?:[.-][0-9]+)*[A-Za-z]?$").is_match(text)
+}
+
 /// Fold tags into a handle_formula result: `$$...$$\n\n` → `$$... \tag{N}$$\n\n`.
 pub(super) fn inject_tags(text: &str, tags: &[String]) -> String {
     let core = text.trim_end();

@@ -678,10 +678,47 @@ mod tests {
             dir.display()
         );
         let engine = Engine::load();
-        for (width, height) in [(64, 32), (783, 195)] {
-            let img = RgbaImage::from_pixel(width, height, image::Rgba([255; 4]));
+        for (width, height, level) in [
+            (64, 32, 255),
+            (783, 195, 255),
+            (1000, 160, 0),
+            (1000, 160, 255),
+        ] {
+            let img = RgbaImage::from_pixel(width, height, image::Rgba([level, level, level, 255]));
             let out = engine.recognize(&img).expect("OpenDoc recognize");
             assert!(out.blocks.is_empty(), "blank {width}x{height} image");
+            assert!(out.meta.is_none());
+        }
+        for case in ["gradient", "faint_edge", "single_speck", "solid_box"] {
+            let img = RgbaImage::from_fn(512, 128, |x, y| {
+                let level = match case {
+                    "gradient" => 255 - (y / 24) as u8,
+                    "faint_edge" if y < 2 => 246,
+                    "single_speck" if (x, y) == (260, 62) => 0,
+                    "solid_box" if (140..372).contains(&x) && (28..100).contains(&y) => 99,
+                    _ => 255,
+                };
+                image::Rgba([level, level, level, 255])
+            });
+            let out = engine.recognize(&img).expect("OpenDoc recognize");
+            assert!(out.blocks.is_empty(), "unexpected content for {case}");
+            assert!(out.meta.is_none());
+        }
+        // The layout model misses these isolated plus signs.
+        for (height, stroke) in [(64, 4), (128, 1)] {
+            let mut plus = RgbaImage::from_pixel(512, height, image::Rgba([255; 4]));
+            let black = image::Rgba([0, 0, 0, 255]);
+            for i in 0..32 {
+                for j in 0..stroke {
+                    plus.put_pixel(240 + i, height / 2 - stroke / 2 + j, black);
+                    plus.put_pixel(256 - stroke / 2 + j, height / 2 - 16 + i, black);
+                }
+            }
+            let out = engine.recognize(&plus).expect("whole-image recognition");
+            assert_eq!(out.blocks.len(), 1);
+            assert_eq!(out.blocks[0].bbox, Rect::from_points(0, 0, 512, height));
+            assert_eq!(text::normalize_text(&out.blocks[0].text), "+");
+            assert!(out.meta.and_then(|m| m.confidence).is_some());
         }
         assert_eq!(
             engine.model_info().opendoc_runtime(),

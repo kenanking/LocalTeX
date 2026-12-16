@@ -135,6 +135,7 @@ struct EncodedImage {
 
 pub(super) struct RecognizeOut {
     pub text: String,
+    pub complete: bool,
     pub encode_s: f64,
     pub decode_s: f64,
     pub decode_steps: usize,
@@ -409,6 +410,7 @@ impl UniRec {
         let text = clean_special_tokens(&raw);
         Ok(RecognizeOut {
             text,
+            complete: generated.last() == Some(&EOS),
             encode_s,
             decode_s,
             decode_steps: steps,
