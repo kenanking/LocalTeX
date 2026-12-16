@@ -557,12 +557,14 @@ impl AppState {
 }
 
 pub fn pump_desktop_events(state: gpui::Entity<AppState>, rx: Receiver<DesktopCmd>, cx: &mut App) {
+    // Idle desktop and store receivers can otherwise occupy both GPUI workers on dual-core Linux.
+    let listener = gpui::DedicatedExecutor::new(&cx.background_executor().scheduler_executor());
     let rx = Arc::new(Mutex::new(rx));
     cx.spawn(async move |cx| {
         loop {
             let rx = rx.clone();
-            let cmd = cx
-                .background_spawn(async move { rx.lock().ok()?.recv().ok() })
+            let cmd = listener
+                .spawn(async move { rx.lock().ok()?.recv().ok() })
                 .await;
             let Some(cmd) = cmd else {
                 break;

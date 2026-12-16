@@ -398,10 +398,11 @@ impl AppState {
         mut events: std::sync::mpsc::Receiver<WriteEvent>,
         cx: &mut Context<Self>,
     ) {
+        let listener = gpui::DedicatedExecutor::new(&cx.background_executor().scheduler_executor());
         cx.spawn(async move |this, cx| {
             loop {
-                let (next, event) = cx
-                    .background_spawn(async move {
+                let (next, event) = listener
+                    .spawn(async move {
                         let event = events.recv();
                         (events, event)
                     })
