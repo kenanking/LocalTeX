@@ -6,7 +6,6 @@ authors = ["Yan Tang"]
 description = "Offline screenshot OCR: snip the screen, get Markdown or LaTeX"
 license = "MIT"
 readme = "README.md"
-homepage = "https://github.com/kenanking/LocalTeX"
 repository = "https://github.com/kenanking/LocalTeX"
 keywords = ["ocr", "latex", "markdown", "screenshot", "gpui"]
 categories = ["gui", "text-processing"]
