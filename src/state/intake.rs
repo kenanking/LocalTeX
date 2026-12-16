@@ -16,12 +16,13 @@ pub enum IntakeWork {
     Waiting,
     Working,
     Succeeded,
+    Empty,
     Failed,
 }
 
 impl IntakeWork {
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed)
+        matches!(self, Self::Succeeded | Self::Empty | Self::Failed)
     }
 }
 
@@ -137,29 +138,26 @@ impl IntakeBatch {
         }
     }
 
-    pub fn finish_key(&mut self, key: u64, ok: bool) -> bool {
+    pub fn finish_key(&mut self, key: u64, outcome: IntakeWork) -> bool {
         self.items
             .iter_mut()
             .find(|item| item.key == key)
-            .is_some_and(|item| Self::finish_item(item, ok))
+            .is_some_and(|item| Self::finish_item(item, outcome))
     }
 
-    pub fn finish_id(&mut self, id: Uuid, ok: bool) -> bool {
+    pub fn finish_id(&mut self, id: Uuid, outcome: IntakeWork) -> bool {
         self.items
             .iter_mut()
             .find(|item| item.id == Some(id))
-            .is_some_and(|item| Self::finish_item(item, ok))
+            .is_some_and(|item| Self::finish_item(item, outcome))
     }
 
-    fn finish_item(item: &mut IntakeItem, ok: bool) -> bool {
+    fn finish_item(item: &mut IntakeItem, outcome: IntakeWork) -> bool {
+        debug_assert!(outcome.is_terminal());
         if item.work.is_terminal() {
             return false;
         }
-        item.work = if ok {
-            IntakeWork::Succeeded
-        } else {
-            IntakeWork::Failed
-        };
+        item.work = outcome;
         true
     }
 }
@@ -240,8 +238,8 @@ mod tests {
         let mut batch = IntakeBatch::from_paths(vec![PathBuf::from("a.png")], 0, 3);
         batch.bind_item(1, Uuid::nil());
         batch.mark_working(Uuid::nil());
-        assert!(batch.finish_id(Uuid::nil(), true));
-        assert!(!batch.finish_id(Uuid::nil(), false));
+        assert!(batch.finish_id(Uuid::nil(), IntakeWork::Succeeded));
+        assert!(!batch.finish_id(Uuid::nil(), IntakeWork::Failed));
         assert!(batch.all_terminal());
         assert_eq!(batch.items[0].work, IntakeWork::Succeeded);
     }
@@ -250,7 +248,7 @@ mod tests {
     fn completed_batch_stops_accepting_new_files() {
         let mut batch = IntakeBatch::from_paths(vec![PathBuf::from("a.png")], 0, 3);
         assert!(batch.is_accepting());
-        assert!(batch.finish_key(1, true));
+        assert!(batch.finish_key(1, IntakeWork::Empty));
         assert!(!batch.is_accepting());
     }
 }

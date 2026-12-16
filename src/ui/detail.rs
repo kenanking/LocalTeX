@@ -44,6 +44,27 @@ impl MainWindow {
         let snap = {
             let state = self.state.read(cx);
             let Some(doc) = state.selected_doc() else {
+                if state.has_search() {
+                    let search = self.search.clone();
+                    return div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .bg(rgb(theme::BG_RAISED))
+                        .text_sm()
+                        .text_color(rgb(theme::TEXT))
+                        .child(t("history.no_match"))
+                        .child(btn(
+                            "clear-unmatched-search",
+                            t("history.clear_search"),
+                            false,
+                            true,
+                            move |_, cx| search.update(cx, |field, cx| field.clear(cx)),
+                        ));
+                }
                 let capture_chord = keymap::effective(&state.prefs.shortcuts, ShortcutId::Capture)
                     .map(|c| keymap::chips(&c).join("+"));
                 return empty_state(self.state.clone(), capturing, capture_chord);

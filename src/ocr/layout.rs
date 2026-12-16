@@ -86,11 +86,12 @@ struct DetBox {
     score: f32,
 }
 
-fn dynamic_input_size(image: &RgbImg) -> (usize, usize) {
-    if image.w as f32 / image.h.max(1) as f32 >= 4.0 {
-        (320, 1280)
+fn input_sizes(image: &RgbImg, raw_dynamic: bool) -> &'static [(usize, usize)] {
+    if raw_dynamic && image.w as f32 / image.h.max(1) as f32 >= 4.0 {
+        // Wide inputs favor formulas but can miss entire paragraphs near the 4:1 boundary.
+        &[(320, 1280), (800, 800)]
     } else {
-        (800, 800)
+        &[(800, 800)]
     }
 }
 
@@ -221,9 +222,6 @@ fn filter_overlap_boxes(boxes: Vec<DetBox>) -> Vec<DetBox> {
 /// Returns regions sorted by reading order with crops.
 pub fn detect(session: &mut Session, image: &RgbImg, threshold: f32) -> Result<LayoutResult> {
     let t0 = std::time::Instant::now();
-    let orig_h = image.h as f32;
-    let orig_w = image.w as f32;
-
     let output_names: Vec<String> = session
         .outputs()
         .iter()
@@ -232,11 +230,28 @@ pub fn detect(session: &mut Session, image: &RgbImg, threshold: f32) -> Result<L
     let raw_dynamic = RAW_DYNAMIC_OUTPUTS
         .iter()
         .all(|name| output_names.iter().any(|output| output == name));
-    let (target_h, target_w) = if raw_dynamic {
-        dynamic_input_size(image)
-    } else {
-        (800, 800)
-    };
+    let mut regions = Vec::new();
+    for &size in input_sizes(image, raw_dynamic) {
+        regions = detect_at_size(session, image, threshold, raw_dynamic, size)?;
+        if !regions.is_empty() {
+            break;
+        }
+    }
+    Ok(LayoutResult {
+        regions,
+        layout_s: t0.elapsed().as_secs_f64(),
+    })
+}
+
+fn detect_at_size(
+    session: &mut Session,
+    image: &RgbImg,
+    threshold: f32,
+    raw_dynamic: bool,
+    (target_h, target_w): (usize, usize),
+) -> Result<Vec<Region>> {
+    let orig_h = image.h as f32;
+    let orig_w = image.w as f32;
     let scale_h = target_h as f32 / orig_h;
     let scale_w = target_w as f32 / orig_w;
 
@@ -360,10 +375,7 @@ pub fn detect(session: &mut Session, image: &RgbImg, threshold: f32) -> Result<L
         });
     }
 
-    Ok(LayoutResult {
-        regions,
-        layout_s: t0.elapsed().as_secs_f64(),
-    })
+    Ok(regions)
 }
 
 #[cfg(test)]
@@ -371,18 +383,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auto_size_uses_wide_bucket_at_ratio_four() {
-        let regular = RgbImg {
-            w: 399,
-            h: 100,
+    fn only_wide_dynamic_inputs_retry_at_square_size() {
+        let mut image = RgbImg {
+            w: 783,
+            h: 196,
             data: vec![],
         };
-        let wide = RgbImg {
-            w: 400,
-            h: 100,
-            data: vec![],
-        };
-        assert_eq!(dynamic_input_size(&regular), (800, 800));
-        assert_eq!(dynamic_input_size(&wide), (320, 1280));
+        assert_eq!(input_sizes(&image, true), &[(800, 800)]);
+        image.h -= 1;
+        assert_eq!(input_sizes(&image, true), &[(320, 1280), (800, 800)]);
+        assert_eq!(input_sizes(&image, false), &[(800, 800)]);
+        image.w = 4 * image.h;
+        assert_eq!(input_sizes(&image, true), &[(320, 1280), (800, 800)]);
     }
 }

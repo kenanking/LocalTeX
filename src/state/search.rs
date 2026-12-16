@@ -11,12 +11,26 @@ use crate::store::{self, CivilDate};
 use super::{AppState, DatePreset};
 
 impl AppState {
+    pub fn search_paused(&self) -> bool {
+        self.search.paused
+    }
+
+    pub fn has_search(&self) -> bool {
+        !self.search.active_query().trim().is_empty()
+    }
+
     pub fn set_search_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.search.query == query {
             return;
         }
         self.search.query = query;
+        self.resume_search(cx);
+    }
+
+    pub fn resume_search(&mut self, cx: &mut Context<Self>) {
+        self.search.paused = false;
         self.schedule_filter(cx);
+        cx.notify();
     }
 
     pub fn set_date_preset(&mut self, preset: DatePreset, cx: &mut Context<Self>) {
@@ -37,7 +51,7 @@ impl AppState {
                     if this.search.generation != generation {
                         return None;
                     }
-                    let query = this.search.query.clone();
+                    let query = this.search.active_query().to_owned();
                     let range = this
                         .library
                         .date_preset()
@@ -105,4 +119,24 @@ impl AppState {
 fn text_matches(query: &str, blob: &str) -> bool {
     let q = query.trim();
     q.is_empty() || blob.to_lowercase().contains(&q.to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::session::SearchFilter;
+    use super::text_matches;
+
+    #[test]
+    fn paused_search_shows_nonmatching_snips_and_retains_the_query() {
+        let mut search = SearchFilter::new();
+        search.query = "RepPoints".into();
+        search.paused = true;
+        assert!(text_matches(search.active_query(), "x + y"));
+        search.paused = false;
+        assert!(!text_matches(search.active_query(), "x + y"));
+        assert!(text_matches(
+            search.active_query(),
+            "The RepPoints Representation"
+        ));
+    }
 }

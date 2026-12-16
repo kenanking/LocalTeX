@@ -52,6 +52,7 @@ impl CaptureSession {
 
 pub(crate) struct SearchFilter {
     pub query: String,
+    pub paused: bool,
     pub generation: u64,
     pub task: Option<gpui::Task<()>>,
 }
@@ -60,6 +61,7 @@ impl SearchFilter {
     pub fn new() -> Self {
         Self {
             query: String::new(),
+            paused: false,
             generation: 0,
             task: None,
         }
@@ -68,6 +70,10 @@ impl SearchFilter {
     pub fn bump(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);
         self.generation
+    }
+
+    pub fn active_query(&self) -> &str {
+        if self.paused { "" } else { &self.query }
     }
 }
 

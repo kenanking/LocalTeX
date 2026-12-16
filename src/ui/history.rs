@@ -15,7 +15,8 @@ use super::scroll::{
 };
 use super::theme;
 use super::widgets::{
-    IconBtnSize, IconKind, icon_btn_sized, missing_image_slot, section_label, seg_item, segmented,
+    IconBtnSize, IconKind, ghost_btn, icon_btn_sized, missing_image_slot, section_label, seg_item,
+    segmented,
 };
 use super::window_drag::WindowDrag;
 use crate::cache::{ROW_HEIGHT_PX, THUMB_VIEWPORT_MULT};
@@ -119,7 +120,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let collapsed = self.history.fold.collapsed;
-        let (date_preset, width, ids, selected) = {
+        let (date_preset, width, ids, selected, searching, paused) = {
             let state = self.state.read(cx);
             let width = self.history.fold.width(true, state.prefs.sidebar_width);
             (
@@ -127,6 +128,8 @@ impl MainWindow {
                 width,
                 state.visible_snapshot(),
                 state.selected(),
+                state.has_search(),
+                state.search_paused(),
             )
         };
         let mut list = div()
@@ -154,7 +157,55 @@ impl MainWindow {
         list = list.child(self.render_history_header(n_docs, collapsed, cx));
 
         if !collapsed {
-            list = list.child(div().px_2().pb_1().child(self.search.clone()));
+            let search = self.search.clone();
+            list = list.child(
+                div()
+                    .px_2()
+                    .pb_1()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().child(search.clone()))
+                    .when(searching || paused, |d| {
+                        d.child(icon_btn_sized(
+                            "clear-search",
+                            IconKind::Close,
+                            t("history.clear_search"),
+                            false,
+                            true,
+                            IconBtnSize {
+                                hit: px(24.),
+                                glyph: px(14.),
+                                kbd: None,
+                            },
+                            move |_, cx| search.update(cx, |field, cx| field.clear(cx)),
+                        ))
+                    }),
+            );
+            if paused {
+                let state = self.state.clone();
+                list = list.child(
+                    div()
+                        .id("search-paused")
+                        .px_2()
+                        .pb_1()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(t("history.search_paused"))
+                        .child(ghost_btn(
+                            "resume-search",
+                            t("history.resume_search"),
+                            true,
+                            move |_, cx| {
+                                state.update(cx, |s, cx| s.resume_search(cx));
+                            },
+                        )),
+                );
+            }
 
             let state_ent = self.state.clone();
             list = list.child(div().px_2().pb_2().child(segmented(DATE_PRESETS.map(
@@ -178,7 +229,11 @@ impl MainWindow {
                         .pt_4()
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
-                        .child(t("history.empty"))
+                        .child(t(if searching {
+                            "history.no_match"
+                        } else {
+                            "history.empty"
+                        }))
                 })
                 .into_any_element()
         } else {

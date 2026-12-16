@@ -108,6 +108,7 @@ pub fn encode_blocks_json(blocks: &[Block]) -> Result<String, serde_json::Error>
 pub enum DocStatus {
     Recognizing,
     Ready,
+    Empty,
     Failed(String),
 }
 
@@ -239,7 +240,8 @@ impl Document {
             return collapse_preview_line(text);
         }
         match &self.status {
-            DocStatus::Recognizing => "Recognizing…".into(),
+            DocStatus::Recognizing => crate::i18n::t("detail.recognizing"),
+            DocStatus::Empty => crate::i18n::t("detail.no_recognition"),
             DocStatus::Failed(err) => format!("Failed: {err}"),
             DocStatus::Ready => {
                 if !self.first_line.is_empty() {

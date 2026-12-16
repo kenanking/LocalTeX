@@ -10,7 +10,7 @@ use crate::i18n::t;
 use crate::identity::APP_SLUG;
 
 use super::AppState;
-use super::intake::{ClassifiedPaths, IntakeBatch, classify_image_paths};
+use super::intake::{ClassifiedPaths, IntakeBatch, IntakeWork, classify_image_paths};
 use super::session::Capture;
 
 impl AppState {
@@ -101,16 +101,20 @@ impl AppState {
         if self.is_shutting_down() {
             return;
         }
-        let id = self.insert_pixels(image);
+        let id = self.insert_snip(Document::pending(Arc::new(image)), cx);
         self.persist_ready(id, cx);
         cx.notify();
     }
 
-    fn insert_pixels(&mut self, image: RgbaImage) -> Uuid {
+    fn insert_snip(&mut self, doc: Document, cx: &mut Context<Self>) -> Uuid {
         self.capture.set(Capture::Idle);
-        let doc = Document::pending(Arc::new(image));
         let id = doc.id;
         self.library.insert_newest(doc);
+        // A pending search must not replace the selection before OCR finishes.
+        if !self.search.query.trim().is_empty() {
+            self.search.paused = true;
+            self.schedule_filter(cx);
+        }
         id
     }
 
@@ -120,14 +124,12 @@ impl AppState {
         image: RgbaImage,
         cx: &mut Context<Self>,
     ) {
-        self.capture.set(Capture::Idle);
         if self.is_shutting_down() {
             return;
         }
         let mut doc = Document::pending(Arc::new(image));
         doc.ink = Some(Arc::new(traces));
-        let id = doc.id;
-        self.library.insert_newest(doc);
+        let id = self.insert_snip(doc, cx);
         self.persist_ready(id, cx);
         cx.notify();
     }
@@ -171,7 +173,7 @@ impl AppState {
                 }
                 match decoded {
                     Ok(img) => {
-                        let id = this.insert_pixels(img);
+                        let id = this.insert_snip(Document::pending(Arc::new(img)), cx);
                         if let Some(batch) = &mut this.intake {
                             batch.bind_item(key, id);
                         }
@@ -181,7 +183,7 @@ impl AppState {
                     Err(err) => {
                         eprintln!("{APP_SLUG}: open image: {err}");
                         if let Some(batch) = &mut this.intake {
-                            batch.finish_key(key, false);
+                            batch.finish_key(key, IntakeWork::Failed);
                         }
                         cx.notify();
                     }
@@ -233,7 +235,7 @@ impl AppState {
                     doc.bump_revision();
                 }
                 self.ocr.finish(id);
-                self.finish_intake_id(id, false, cx);
+                self.finish_intake_id(id, IntakeWork::Failed, cx);
                 self.pump_ocr(cx);
                 cx.notify();
                 return;
@@ -245,7 +247,7 @@ impl AppState {
                 doc.bump_revision();
             }
             self.ocr.finish(id);
-            self.finish_intake_id(id, false, cx);
+            self.finish_intake_id(id, IntakeWork::Failed, cx);
             self.pump_ocr(cx);
             cx.notify();
             return;
@@ -279,7 +281,12 @@ impl AppState {
                             }
                             doc.blocks_loaded = true;
                             doc.ocr = out.meta;
-                            doc.status = DocStatus::Ready;
+                            doc.status = if doc.ocr_blocks.iter().all(|b| b.text.trim().is_empty())
+                            {
+                                DocStatus::Empty
+                            } else {
+                                DocStatus::Ready
+                            };
                             doc.refresh_first_line();
                             doc.bump_revision();
                         }
@@ -291,13 +298,14 @@ impl AppState {
                 }
                 this.ocr.finish(id);
                 this.schedule_engine_release(cx);
-                let ready = this
-                    .library
-                    .get(id)
-                    .is_some_and(|d| matches!(d.status, DocStatus::Ready));
-                this.finish_intake_id(id, ready, cx);
+                let outcome = match this.library.get(id).map(|d| &d.status) {
+                    Some(DocStatus::Ready) => IntakeWork::Succeeded,
+                    Some(DocStatus::Empty) => IntakeWork::Empty,
+                    _ => IntakeWork::Failed,
+                };
+                this.finish_intake_id(id, outcome, cx);
                 this.persist_ready(id, cx);
-                if ready
+                if outcome == IntakeWork::Succeeded
                     && this.prefs.autocopy
                     && this.library.selected() == Some(id)
                     && let Some((id, kind)) = this.copy_selected(cx)
@@ -322,11 +330,16 @@ impl AppState {
         .detach();
     }
 
-    pub(super) fn finish_intake_id(&mut self, id: Uuid, ok: bool, cx: &mut Context<Self>) {
+    pub(super) fn finish_intake_id(
+        &mut self,
+        id: Uuid,
+        outcome: IntakeWork,
+        cx: &mut Context<Self>,
+    ) {
         if self
             .intake
             .as_mut()
-            .is_some_and(|batch| batch.finish_id(id, ok))
+            .is_some_and(|batch| batch.finish_id(id, outcome))
         {
             cx.notify();
         }

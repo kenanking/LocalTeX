@@ -678,8 +678,11 @@ mod tests {
             dir.display()
         );
         let engine = Engine::load();
-        let img = RgbaImage::from_pixel(64, 32, image::Rgba([255, 255, 255, 255]));
-        let _ = engine.recognize(&img).expect("OpenDoc recognize");
+        for (width, height) in [(64, 32), (783, 195)] {
+            let img = RgbaImage::from_pixel(width, height, image::Rgba([255; 4]));
+            let out = engine.recognize(&img).expect("OpenDoc recognize");
+            assert!(out.blocks.is_empty(), "blank {width}x{height} image");
+        }
         assert_eq!(
             engine.model_info().opendoc_runtime(),
             ModelRuntimeState::Verified

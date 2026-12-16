@@ -6,7 +6,7 @@ use crate::export::CopyKind;
 use crate::i18n::t;
 use crate::identity::APP_SLUG;
 
-use super::AppState;
+use super::{AppState, IntakeWork};
 
 impl AppState {
     pub fn copy_selected(&mut self, cx: &mut App) -> Option<(Uuid, CopyKind)> {
@@ -94,7 +94,7 @@ impl AppState {
             return;
         };
         self.ocr.remove(id);
-        self.finish_intake_id(id, false, cx);
+        self.finish_intake_id(id, IntakeWork::Failed, cx);
         self.library.remove(id);
         self.documents.drop_doc(id);
         if self.library.is_empty() {

@@ -366,6 +366,18 @@ history.snips:
 history.empty:
   en: No snips in this range
   zh-CN: 此时间范围内暂无记录
+history.no_match:
+  en: No matching snips
+  zh-CN: 没有找到匹配的记录
+history.clear_search:
+  en: Clear search
+  zh-CN: 清除搜索
+history.search_paused:
+  en: Search paused
+  zh-CN: 搜索已暂停
+history.resume_search:
+  en: Resume
+  zh-CN: 恢复搜索
 history.expand:
   en: Expand snips (Ctrl+B)
   zh-CN: 展开列表 (Ctrl+B)
@@ -421,6 +433,15 @@ detail.paste:
 detail.retry:
   en: Retry
   zh-CN: 重试
+detail.no_recognition:
+  en: No content recognized
+  zh-CN: 未识别出内容
+detail.recognize_again:
+  en: Retry recognition
+  zh-CN: 重新识别
+detail.snip_again:
+  en: Snip again
+  zh-CN: 重新截图
 detail.updating:
   en: Updating…
   zh-CN: 更新中…
@@ -522,9 +543,12 @@ intake.recognized_n:
 intake.all_recognized:
   en: All images recognized
   zh-CN: 已全部识别
-intake.finished_failed:
-  en: Finished with %{n} failed
-  zh-CN: 识别完成，%{n} 张失败
+intake.empty_n:
+  en: "%{n} with no content recognized"
+  zh-CN: 未识别出内容 %{n} 张
+intake.failed_n:
+  en: "%{n} failed"
+  zh-CN: 处理失败 %{n} 张
 intake.remaining:
   en: REMAINING
   zh-CN: 剩余
@@ -687,9 +711,6 @@ source.tabular_unclosed:
 settings.drive_usage:
   en: "%{percent}% · %{free} free"
   zh-CN: "%{percent}% · 可用 %{free}"
-intake.result_summary:
-  en: "Recognized %{succeeded} of %{total} · %{failed} failed"
-  zh-CN: "已识别 %{succeeded} / %{total} 张，%{failed} 张失败"
 
 detail.source_content:
   en: Source content

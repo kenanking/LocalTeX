@@ -52,6 +52,11 @@ impl SearchField {
         self.buf.content.to_string()
     }
 
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.buf = TextBuffer::new();
+        cx.notify();
+    }
+
     pub fn set_placeholder(
         &mut self,
         placeholder: impl Into<SharedString>,

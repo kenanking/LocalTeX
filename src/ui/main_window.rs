@@ -723,6 +723,12 @@ impl gpui::Render for MainWindow {
         });
         let (status_kind, status_label, capturing, has_docs, n_docs) = {
             let state = self.state.read(cx);
+            if let Some(id) = state.selected()
+                && self.preview.doc != Some(id)
+                && state.visible_ids().first() == Some(&id)
+            {
+                self.history.scroll_base().set_offset(point(px(0.), px(0.)));
+            }
             let (status_kind, status_label) = self
                 .intake
                 .as_ref()

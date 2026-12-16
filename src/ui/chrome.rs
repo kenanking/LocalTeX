@@ -507,10 +507,13 @@ pub(crate) fn chrome(state: &AppState) -> (theme::StatusKind, String) {
     if let Some(err) = state.error_message() {
         return (theme::StatusKind::Error, err.to_string());
     }
-    if let Some(doc) = state.selected_doc()
-        && let DocStatus::Failed(err) = &doc.status
-    {
-        return (theme::StatusKind::Error, err.clone());
+    if let Some(doc) = state.selected_doc() {
+        match &doc.status {
+            DocStatus::Recognizing => return (theme::StatusKind::Busy, t("detail.recognizing")),
+            DocStatus::Failed(err) => return (theme::StatusKind::Error, err.clone()),
+            DocStatus::Empty => return (theme::StatusKind::Idle, t("detail.no_recognition")),
+            DocStatus::Ready => {}
+        }
     }
     match state.engine_status() {
         EngineStatus::MissingModels { dir } => (

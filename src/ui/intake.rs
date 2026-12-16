@@ -65,6 +65,7 @@ pub(crate) struct IntakePresentation {
     cards: Vec<IntakeCard>,
     done: usize,
     succeeded: usize,
+    empty: usize,
     failed: usize,
     slots: [Option<usize>; INTAKE_WINDOW],
     backlog: usize,
@@ -100,6 +101,7 @@ impl IntakePresentation {
             cards: Vec::new(),
             done: 0,
             succeeded: 0,
+            empty: 0,
             failed: 0,
             slots: [None; INTAKE_WINDOW],
             backlog: 0,
@@ -114,6 +116,7 @@ impl IntakePresentation {
         self.counts = batch.counts();
         self.done = 0;
         self.succeeded = 0;
+        self.empty = 0;
         self.failed = 0;
 
         let mut feedback = Vec::new();
@@ -164,6 +167,7 @@ impl IntakePresentation {
 
             self.done += usize::from(item.work.is_terminal());
             self.succeeded += usize::from(item.work == IntakeWork::Succeeded);
+            self.empty += usize::from(item.work == IntakeWork::Empty);
             self.failed += usize::from(item.work == IntakeWork::Failed);
         }
         let complete = batch.all_terminal()
@@ -234,8 +238,15 @@ impl IntakePresentation {
         (self.done, self.counts.images)
     }
 
-    pub fn results(&self) -> (usize, usize) {
-        (self.succeeded, self.failed)
+    fn result_summary(&self) -> String {
+        let mut parts = vec![rust_i18n::t!("intake.recognized_n", n = self.succeeded).into_owned()];
+        if self.empty > 0 {
+            parts.push(rust_i18n::t!("intake.empty_n", n = self.empty).into_owned());
+        }
+        if self.failed > 0 {
+            parts.push(rust_i18n::t!("intake.failed_n", n = self.failed).into_owned());
+        }
+        parts.join(" · ")
     }
 
     pub fn status(&self) -> (theme::StatusKind, String) {
@@ -244,23 +255,14 @@ impl IntakePresentation {
         }
         let (done, total) = self.progress();
         if self.phase != IntakePhase::Running {
-            return if self.failed == 0 {
-                (
-                    theme::StatusKind::Ready,
-                    rust_i18n::t!("intake.recognized_n", n = total).into_owned(),
-                )
+            let kind = if self.failed > 0 {
+                theme::StatusKind::Error
+            } else if self.empty > 0 {
+                theme::StatusKind::Idle
             } else {
-                (
-                    theme::StatusKind::Error,
-                    rust_i18n::t!(
-                        "intake.result_summary",
-                        succeeded = self.succeeded,
-                        total = total,
-                        failed = self.failed
-                    )
-                    .into_owned(),
-                )
+                theme::StatusKind::Ready
             };
+            return (kind, self.result_summary());
         }
         (
             theme::StatusKind::Busy,
@@ -509,7 +511,7 @@ fn render_slot(slot: &IntakeSlot, center_offset: f32) -> AnyElement {
     let pose = intake_pose(slot.slot);
     let waiting = slot.work == IntakeWork::Waiting;
     let working = slot.work == IntakeWork::Working;
-    let failed = slot.work == IntakeWork::Failed;
+    let failed = matches!(slot.work, IntakeWork::Empty | IntakeWork::Failed);
     let feedback = slot.visual == IntakeVisual::Feedback;
     let succeeded = slot.work == IntakeWork::Succeeded;
     let thumb = slot.thumb.clone();
@@ -695,12 +697,21 @@ fn render_complete(batch: &IntakePresentation) -> AnyElement {
     const CX: f32 = W * 0.5;
     const CY: f32 = 45.0;
     let generation = batch.generation;
-    let (_, failed) = batch.results();
-    let label = if failed == 0 {
-        t("intake.all_recognized")
-    } else {
-        rust_i18n::t!("intake.finished_failed", n = failed).into_owned()
-    };
+    if batch.empty > 0 || batch.failed > 0 {
+        return div()
+            .mt_4()
+            .size(px(68.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_2()
+            .border_color(rgb(theme::WARN))
+            .text_color(rgb(theme::WARN))
+            .text_3xl()
+            .child("!")
+            .into_any_element();
+    }
     let mut effect = div()
         .mt_3()
         .relative()
@@ -744,7 +755,7 @@ fn render_complete(batch: &IntakePresentation) -> AnyElement {
                 .text_center()
                 .text_sm()
                 .text_color(rgb(theme::MUTED))
-                .child(label),
+                .child(t("intake.all_recognized")),
         )
         .into_any_element()
 }
@@ -813,19 +824,7 @@ fn intake_copy(
         }
         let (done, total) = batch.progress();
         if batch.phase != IntakePhase::Running {
-            let (succeeded, failed) = batch.results();
-            let sub = if failed == 0 {
-                rust_i18n::t!("intake.recognized_n", n = total).into_owned()
-            } else {
-                rust_i18n::t!(
-                    "intake.result_summary",
-                    succeeded = succeeded,
-                    total = total,
-                    failed = failed
-                )
-                .into_owned()
-            };
-            return (t("intake.complete"), sub);
+            return (t("intake.complete"), batch.result_summary());
         }
         let current = (done + 1).min(total);
         return (
@@ -938,7 +937,7 @@ mod tests {
         assert!(sync.feedback.is_empty());
         assert_eq!(presentation.backlog_count(), 2);
 
-        assert!(batch.finish_key(2, true));
+        assert!(batch.finish_key(2, IntakeWork::Succeeded));
         assert_eq!(
             presentation.sync(&batch).feedback,
             vec![IntakeFeedback {
@@ -963,8 +962,8 @@ mod tests {
             .collect();
         let mut batch = IntakeBatch::from_paths(paths, 0, 5);
         let (mut presentation, _) = IntakePresentation::new(&batch);
-        assert!(batch.finish_key(6, true));
-        assert!(batch.finish_key(1, true));
+        assert!(batch.finish_key(6, IntakeWork::Succeeded));
+        assert!(batch.finish_key(1, IntakeWork::Succeeded));
         assert_eq!(
             presentation.sync(&batch).feedback,
             vec![IntakeFeedback {
@@ -1006,7 +1005,7 @@ mod tests {
             .collect();
         let mut batch = IntakeBatch::from_paths(paths, 0, 8);
         for key in 1..=36 {
-            assert!(batch.finish_key(key, true));
+            assert!(batch.finish_key(key, IntakeWork::Succeeded));
         }
         let (mut presentation, sync) = IntakePresentation::new(&batch);
         assert!(!sync.complete);
@@ -1022,7 +1021,7 @@ mod tests {
     #[test]
     fn failure_feedback_is_short_and_still_gates_completion() {
         let mut batch = IntakeBatch::from_paths(vec![PathBuf::from("a.png")], 0, 8);
-        assert!(batch.finish_key(1, false));
+        assert!(batch.finish_key(1, IntakeWork::Failed));
         let (mut presentation, sync) = IntakePresentation::new(&batch);
         assert_eq!(
             sync.feedback,
@@ -1038,25 +1037,45 @@ mod tests {
     }
 
     #[test]
-    fn complete_copy_reports_successes_and_failures_separately() {
-        let mut batch =
-            IntakeBatch::from_paths(vec![PathBuf::from("a.png"), PathBuf::from("b.png")], 0, 9);
-        assert!(batch.finish_key(1, true));
-        assert!(batch.finish_key(2, false));
+    fn empty_result_finishes_without_success_feedback() {
+        let mut batch = IntakeBatch::from_paths(vec![PathBuf::from("blank.png")], 0, 8);
+        batch.bind_item(1, uuid::Uuid::nil());
+        assert!(batch.finish_id(uuid::Uuid::nil(), IntakeWork::Empty));
+        let (mut presentation, sync) = IntakePresentation::new(&batch);
+        assert!(!sync.feedback[0].succeeded);
+        assert_eq!(presentation.progress(), (1, 1));
+        presentation.phase = IntakePhase::Complete;
+        let (kind, summary) = presentation.status();
+        assert!(matches!(kind, theme::StatusKind::Idle));
+        assert_eq!(
+            summary,
+            format!(
+                "{} · {}",
+                rust_i18n::t!("intake.recognized_n", n = 0),
+                rust_i18n::t!("intake.empty_n", n = 1),
+            )
+        );
+    }
+
+    #[test]
+    fn complete_copy_reports_successes_empty_results_and_failures_separately() {
+        let paths = ["a.png", "b.png", "c.png"].map(PathBuf::from).into();
+        let mut batch = IntakeBatch::from_paths(paths, 0, 9);
+        assert!(batch.finish_key(1, IntakeWork::Succeeded));
+        assert!(batch.finish_key(2, IntakeWork::Empty));
+        assert!(batch.finish_key(3, IntakeWork::Failed));
         let (mut presentation, _) = IntakePresentation::new(&batch);
         presentation.phase = IntakePhase::Complete;
+        let summary = format!(
+            "{} · {} · {}",
+            rust_i18n::t!("intake.recognized_n", n = 1),
+            rust_i18n::t!("intake.empty_n", n = 1),
+            rust_i18n::t!("intake.failed_n", n = 1)
+        );
+        assert_eq!(presentation.status().1, summary);
         assert_eq!(
             intake_copy(IntakeKind::Flash, presentation.counts, Some(&presentation)),
-            (
-                t("intake.complete"),
-                rust_i18n::t!(
-                    "intake.result_summary",
-                    succeeded = 1,
-                    total = 2,
-                    failed = 1
-                )
-                .into_owned()
-            )
+            (t("intake.complete"), summary)
         );
     }
 

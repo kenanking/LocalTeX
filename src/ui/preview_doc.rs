@@ -9,6 +9,7 @@ use super::main_window::MainWindow;
 use super::scroll::{ScrollChrome, h_scroll_pane, hscroll_should_center};
 use super::selectable::{PreviewSel, selectable_run, selectable_text};
 use super::theme;
+use super::widgets::btn;
 use crate::doc::DocStatus;
 use crate::i18n::t;
 use crate::math::ScriptKind;
@@ -77,15 +78,57 @@ impl MainWindow {
             .media
             .derived
             .as_ref()
-            .filter(|d| d.id == doc_id)
+            .filter(|d| d.id == doc_id && matches!(status, DocStatus::Ready))
             .map(|d| d.preview.clone())
             .unwrap_or_default();
 
         if blocks.is_empty() {
+            self.preview.sel.borrow_mut().set_flow(Vec::new());
             let msg = match status {
                 DocStatus::Recognizing => t("detail.recognizing"),
                 DocStatus::Ready if has_derived => t("detail.no_preview_yet"),
                 DocStatus::Ready => t("detail.loading"),
+                DocStatus::Empty => {
+                    let state = self.state.read(cx);
+                    let can_retry = state
+                        .doc(doc_id)
+                        .is_some_and(|d| d.blocks_loaded && d.can_retry());
+                    let retry = self.state.clone();
+                    let capture = self.state.clone();
+                    return div()
+                        .flex_1()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .text_sm()
+                        .text_color(rgb(theme::TEXT))
+                        .child(t("detail.no_recognition"))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .justify_center()
+                                .gap_2()
+                                .child(btn(
+                                    "retry-empty",
+                                    t("detail.recognize_again"),
+                                    false,
+                                    can_retry,
+                                    move |_, cx| retry.update(cx, |s, cx| s.retry_selected(cx)),
+                                ))
+                                .child(btn(
+                                    "snip-again",
+                                    t("detail.snip_again"),
+                                    true,
+                                    !state.is_capturing(),
+                                    move |_, cx| capture.update(cx, |s, cx| s.request_capture(cx)),
+                                )),
+                        )
+                        .into_any_element();
+                }
                 DocStatus::Failed(_) => String::new(),
             };
             return div()

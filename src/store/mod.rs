@@ -74,7 +74,10 @@ impl Store {
     pub fn list(&self) -> Result<Vec<SnipListItem>> {
         let conn = self.conn.lock().map_err(|_| anyhow!("store lock"))?;
         let mut stmt = conn.prepare(
-            "SELECT id, created_at, first_line, ocr_s, confidence, processing_status, processing_error
+            "SELECT id, created_at, first_line, ocr_s, confidence,
+                CASE WHEN processing_status = 'ready' AND first_line = '(empty)'
+                          AND raw_text IS NULL AND blocks_json = '[]' AND ocr_blocks_json = '[]'
+                     THEN 'empty' ELSE processing_status END, processing_error
              FROM snips ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -109,6 +112,7 @@ impl Store {
                 ocr,
                 status: match status.as_str() {
                     "ready" => crate::doc::DocStatus::Ready,
+                    "empty" => crate::doc::DocStatus::Empty,
                     "pending" => crate::doc::DocStatus::Failed(
                         "Recognition interrupted; retry available".into(),
                     ),
@@ -390,6 +394,7 @@ impl Store {
 fn status_fields(status: &crate::doc::DocStatus) -> (&str, Option<&str>) {
     match status {
         crate::doc::DocStatus::Ready => ("ready", None),
+        crate::doc::DocStatus::Empty => ("empty", None),
         crate::doc::DocStatus::Recognizing => ("pending", None),
         crate::doc::DocStatus::Failed(error) => ("failed", Some(error)),
     }
@@ -515,6 +520,32 @@ mod tests {
         let root = std::env::temp_dir().join(format!("localtex-store-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         (Store::open(root.clone()).unwrap(), root)
+    }
+
+    #[test]
+    fn empty_ocr_survives_reopen_without_relabeling_edits_or_literal_text() {
+        let (store, root) = tmp_store();
+        let mut doc = sample_doc("(empty)", SystemTime::now());
+        store.insert_ready(&doc).unwrap();
+        assert!(matches!(store.list().unwrap()[0].status, DocStatus::Ready));
+        doc.blocks.clear();
+        doc.ocr_blocks.clear();
+        doc.raw_text = Some(String::new());
+        store.update_ocr(&doc).unwrap();
+        assert!(matches!(store.list().unwrap()[0].status, DocStatus::Ready));
+        doc.raw_text = None;
+        store.update_ocr(&doc).unwrap();
+        assert!(matches!(store.list().unwrap()[0].status, DocStatus::Empty));
+        doc.status = DocStatus::Empty;
+        store.update_ocr(&doc).unwrap();
+        drop(store);
+        let store = Store::open(root.clone()).unwrap();
+        let doc = Document::from_list_item(store.list().unwrap().remove(0));
+        assert!(matches!(doc.status, DocStatus::Empty));
+        assert!(doc.can_retry());
+        assert!(!doc.has_ready_blocks());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
