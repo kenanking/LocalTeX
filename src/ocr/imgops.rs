@@ -28,6 +28,17 @@ impl RgbImg {
             data: vec![fill; (w as usize) * (h as usize) * 3],
         }
     }
+
+    pub fn is_blank(&self) -> bool {
+        let pixels = self.data.as_chunks::<3>().0;
+        let Some(first) = pixels.first() else {
+            return true;
+        };
+        // Allow slight background noise without rejecting sparse marks.
+        pixels
+            .iter()
+            .all(|px| (0..3).all(|i| px[i].abs_diff(first[i]) <= 2))
+    }
 }
 
 /// cv2 COLOR_BGR2GRAY equivalent per pixel.
@@ -170,4 +181,18 @@ pub fn crop_margin(img: &RgbImg) -> RgbImg {
         (y_max + 1) as f32,
     )
     .unwrap_or_else(|| img.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_background_allows_noise_but_not_sparse_ink() {
+        let mut img = RgbImg::blank(1000, 160, 255);
+        img.data[3] = 253;
+        assert!(img.is_blank());
+        img.data[30..33].fill(0);
+        assert!(!img.is_blank());
+    }
 }

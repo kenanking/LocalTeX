@@ -678,8 +678,29 @@ mod tests {
             dir.display()
         );
         let engine = Engine::load();
-        let img = RgbaImage::from_pixel(64, 32, image::Rgba([255, 255, 255, 255]));
-        let _ = engine.recognize(&img).expect("OpenDoc recognize");
+        for (width, height, level) in [
+            (64, 32, 255),
+            (783, 195, 255),
+            (1000, 160, 0),
+            (1000, 160, 255),
+        ] {
+            let img = RgbaImage::from_pixel(width, height, image::Rgba([level, level, level, 255]));
+            let out = engine.recognize(&img).expect("OpenDoc recognize");
+            assert!(out.blocks.is_empty(), "blank {width}x{height} image");
+            assert!(out.meta.is_none());
+        }
+        // The current layout model misses this isolated plus sign.
+        let mut plus = RgbaImage::from_pixel(512, 64, image::Rgba([255; 4]));
+        for i in 0..32 {
+            for j in 0..4 {
+                plus.put_pixel(240 + i, 30 + j, image::Rgba([0, 0, 0, 255]));
+                plus.put_pixel(254 + j, 16 + i, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+        let out = engine.recognize(&plus).expect("whole-image recognition");
+        assert_eq!(out.blocks.len(), 1);
+        assert_eq!(out.blocks[0].bbox, Rect::from_points(0, 0, 512, 64));
+        assert_eq!(text::normalize_text(&out.blocks[0].text), "+");
         assert_eq!(
             engine.model_info().opendoc_runtime(),
             ModelRuntimeState::Verified

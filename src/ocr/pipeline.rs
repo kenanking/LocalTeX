@@ -71,18 +71,18 @@ impl Pipeline {
         &self.pack_metadata
     }
 
-    fn recognize_region(&mut self, mut crop: RgbImg, kind: RecKind) -> Result<RecognizeOut> {
+    fn recognize_region(&mut self, crop: &RgbImg, kind: RecKind) -> Result<RecognizeOut> {
         if kind == RecKind::Formula {
-            crop = imgops::crop_margin(&crop);
+            return self.unirec.recognize(&imgops::crop_margin(crop));
         }
-        let mut out = self.unirec.recognize(&crop)?;
-        if kind != RecKind::Text || !looks_like_dropped_english_spaces(&crop, &out.text) {
+        let mut out = self.unirec.recognize(crop)?;
+        if kind != RecKind::Text || !looks_like_dropped_english_spaces(crop, &out.text) {
             return Ok(out);
         }
 
         let retry = self
             .unirec
-            .recognize(&imgops::pad_to_unirec_height_128(&crop))?;
+            .recognize(&imgops::pad_to_unirec_height_128(crop))?;
         let timing = (
             out.encode_s + retry.encode_s,
             out.decode_s + retry.decode_s,
@@ -99,6 +99,12 @@ impl Pipeline {
 
     pub fn infer(&mut self, image: &mut RgbImg) -> Result<OcrResult> {
         let t0 = std::time::Instant::now();
+        if image.is_blank() {
+            return Ok(OcrResult {
+                blocks: Vec::new(),
+                meta: None,
+            });
+        }
         imgops::invert_if_dark(image);
 
         let layout_out = layout::detect(&mut self.layout, image, 0.5)?;
@@ -112,6 +118,7 @@ impl Pipeline {
         let mut decode_steps = 0usize;
         let mut conf = ConfAcc::default();
         let mut pending: Vec<Option<PendingRec>> = Vec::with_capacity(regions.len());
+        let mut fallback_tag = None;
 
         for region in regions {
             let base = text::base_label(&region.label);
@@ -124,7 +131,14 @@ impl Pipeline {
                 pending.push(None);
                 continue;
             };
-            let out = self.recognize_region(crop, kind)?;
+            let out = self.recognize_region(&crop, kind)?;
+            if n_layout == 1
+                && kind == RecKind::FormulaNumber
+                && region.score >= FORMULA_NUMBER_MIN_SCORE
+                && crop.w as f32 <= image.w as f32 * FORMULA_NUMBER_MAX_WIDTH_RATIO
+            {
+                fallback_tag = clean_tag(&out.text);
+            }
             encode_s += out.encode_s;
             decode_s += out.decode_s;
             decode_steps += out.decode_steps;
@@ -178,6 +192,21 @@ impl Pipeline {
             }
         }
 
+        // A layout can contain only skipped regions or an orphan equation number.
+        if blocks.is_empty() {
+            let out = self.recognize_region(image, RecKind::Text)?;
+            encode_s += out.encode_s;
+            decode_s += out.decode_s;
+            decode_steps += out.decode_steps;
+            let coord = [0.0, 0.0, image.w as f32, image.h as f32];
+            conf = ConfAcc::default();
+            if let Some(block) = whole_image_block(out.text, coord, fallback_tag) {
+                conf.token_sum = out.p_sum;
+                conf.token_n = out.p_n;
+                blocks.push(block);
+            }
+        }
+
         let elapsed_s = t0.elapsed().as_secs_f32();
         let meta = conf.finish().map(|confidence| OcrMeta {
             elapsed_s,
@@ -199,6 +228,46 @@ impl Pipeline {
         );
         Ok(OcrResult { blocks, meta })
     }
+}
+
+fn whole_image_block(raw: String, coord: [f32; 4], tag: Option<String>) -> Option<Block> {
+    use crate::math::MathRun;
+
+    if raw.trim_start().starts_with("<table") {
+        return to_doc_block("table", coord, &postprocess(RecKind::Table, raw));
+    }
+    let text = postprocess(RecKind::Text, raw);
+    if tag.is_some() && clean_tag(&text) == tag {
+        return None;
+    }
+    let runs = crate::math::split_math(text.trim());
+    let body = match runs.as_slice() {
+        [MathRun::Display(body)] => body,
+        // UniRec can append a guessed number outside the display delimiters.
+        [MathRun::Display(body), MathRun::Text(suffix)]
+            if suffix
+                .trim()
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .is_some_and(|s| {
+                    s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+                        && text::eqno_payload(s).is_some()
+                }) =>
+        {
+            body
+        }
+        [MathRun::Inline(_)] => return to_doc_block("inline_formula", coord, &text),
+        _ => return to_doc_block("text", coord, &text),
+    };
+    let mut formula = text::remove_unverified_formula_tags(&text::handle_formula(body));
+    if let Some(tag) = tag {
+        if crate::math::unwrap_formula(&formula).0.is_empty() {
+            return None;
+        }
+        formula = text::inject_tags(&formula, &[tag]);
+    }
+    to_doc_block("display_formula", coord, &formula)
 }
 
 fn looks_like_dropped_english_spaces(crop: &RgbImg, text: &str) -> bool {
@@ -457,6 +526,41 @@ mod tests {
         assert!((mix_confidence(Some(1.0), Some(0.0)).unwrap() - TOKEN_CONF_WEIGHT).abs() < 1e-6);
         assert_eq!(mix_confidence(Some(0.5), Some(0.5)), Some(0.5));
         assert_eq!(mix_confidence(None, None), None);
+    }
+
+    #[test]
+    fn whole_image_preserves_content_kind_and_bounds() {
+        let coord = [0.0, 0.0, 748.0, 129.0];
+        let mixed = whole_image_block(r"Find \(x\)".into(), coord, None).unwrap();
+        assert_eq!(mixed.kind, BlockKind::Text);
+        assert_eq!(mixed.text, "Find $x$");
+        assert_eq!(mixed.bbox, Rect::from_points(0, 0, 748, 129));
+
+        let formula = whole_image_block(r"\[f(1)\]".into(), coord, None).unwrap();
+        assert_eq!(formula.kind, BlockKind::Formula);
+        assert!(formula.display);
+        assert_eq!(formula.text, "f(1)");
+        let table =
+            whole_image_block("<table><tr><td>1</td></tr></table>".into(), coord, None).unwrap();
+        assert_eq!(table.kind, BlockKind::Table);
+        assert!(table.text.contains("<td>1</td>"));
+        assert!(whole_image_block(" ".into(), coord, None).is_none());
+    }
+
+    #[test]
+    fn whole_image_uses_only_the_layout_number() {
+        let coord = [0.0, 0.0, 748.0, 129.0];
+        let raw = r"\[a+b\] (11)";
+        let block = whole_image_block(raw.into(), coord, Some("11".into())).unwrap();
+        assert_eq!(block.text, r"a+b \tag{11}");
+        let block = whole_image_block(raw.into(), coord, None).unwrap();
+        assert_eq!(block.text, "a+b");
+        let block =
+            whole_image_block(r"\[a \tag{4}\] (100)".into(), coord, Some("D3".into())).unwrap();
+        assert_eq!(block.text, r"a \tag{D3}");
+        for raw in ["(11)", r"\[(11)\]", r"\[\] (11)"] {
+            assert!(whole_image_block(raw.into(), coord, Some("11".into())).is_none());
+        }
     }
 
     #[test]
