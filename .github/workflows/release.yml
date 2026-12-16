@@ -158,8 +158,14 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          path: artifacts
-          merge-multiple: true
+          path: archives
+          # Keep digest verification but avoid unzip-stream's deprecated Buffer constructor.
+          skip-decompress: true
+
+      - name: Extract application packages
+        run: |
+          python3 -m zipfile -e archives/linux-x86_64/* artifacts
+          python3 -m zipfile -e archives/windows-x86_64/* artifacts
 
       - name: Checksums
         run: |
