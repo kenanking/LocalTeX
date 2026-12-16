@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::SystemTime;
 
+use chrono::{DateTime, Local};
 use gpui::{
     App, Context, CursorStyle, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
     UniformListScrollHandle, Window, div, img, prelude::*, px, rgb, uniform_list,
@@ -16,8 +18,8 @@ use super::scroll::{
 };
 use super::theme;
 use super::widgets::{
-    IconBtnSize, IconKind, ghost_btn, icon_btn_sized, missing_image_slot, section_label, seg_item,
-    segmented,
+    IconBtnSize, IconKind, Tooltip, ghost_btn, icon_btn_sized, missing_image_slot, section_label,
+    seg_item, segmented,
 };
 use super::window_drag::WindowDrag;
 use crate::cache::{ROW_HEIGHT_PX, THUMB_VIEWPORT_MULT};
@@ -449,6 +451,15 @@ impl MainWindow {
     }
 }
 
+pub(super) fn history_metadata(created_at: SystemTime, dimensions: Option<(u32, u32)>) -> String {
+    let local = DateTime::<Local>::from(created_at);
+    let stamp = local.format("%Y-%m-%d %H:%M:%S%.3f");
+    match dimensions {
+        Some((width, height)) => format!("{stamp} · {width} × {height} px"),
+        None => stamp.to_string(),
+    }
+}
+
 fn history_row(
     id: Uuid,
     selected: bool,
@@ -487,6 +498,31 @@ fn history_row(
         .cursor_pointer()
         .when(selected, |d| d.bg(theme::accent_soft()))
         .when(!selected, |d| d.hover(|d| d.bg(theme::row_hover())))
+        .when_some(doc, |d, doc| {
+            let state = state_ent.clone();
+            let created_at = doc.created_at;
+            let size = doc.image.pixels().map(|image| image.dimensions());
+            let on_disk = matches!(doc.image, ImageSlot::OnDisk);
+            d.tooltip(move |_, cx| {
+                cx.new(|cx| {
+                    if on_disk {
+                        let dimensions = state.read(cx).stored_image_dimensions(id, cx);
+                        cx.spawn(async move |tooltip, cx| {
+                            if let Some(size) = dimensions.await {
+                                let _ = tooltip.update(cx, |tooltip, cx| {
+                                    *tooltip =
+                                        Tooltip::new(history_metadata(created_at, Some(size)));
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .detach();
+                    }
+                    Tooltip::new(history_metadata(created_at, size))
+                })
+                .into()
+            })
+        })
         .on_a11y_action(gpui::AccessibleAction::Click, {
             let state_ent = state_ent.clone();
             let list_focus = list_focus.clone();
@@ -531,6 +567,7 @@ fn history_row(
                     .child(
                         div()
                             .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -550,6 +587,15 @@ fn history_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_metadata_distinguishes_near_identical_snips_in_the_same_second() {
+        let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_800_000_000_100);
+        let later = time + std::time::Duration::from_millis(71);
+        assert!(history_metadata(time, Some((783, 195))).ends_with(".100 · 783 × 195 px"));
+        assert!(history_metadata(later, Some((783, 196))).ends_with(".171 · 783 × 196 px"));
+        assert!(history_metadata(later, None).ends_with(".171"));
+    }
 
     #[test]
     fn seed_matches_scheme_a() {

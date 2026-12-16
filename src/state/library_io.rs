@@ -45,6 +45,15 @@ impl AppState {
         self.pump_ocr(cx);
     }
 
+    pub fn stored_image_dimensions(
+        &self,
+        id: Uuid,
+        cx: &gpui::App,
+    ) -> gpui::Task<Option<(u32, u32)>> {
+        let store = self.store();
+        cx.background_spawn(async move { image::image_dimensions(store?.png_path(id).ok()?).ok() })
+    }
+
     pub fn request_thumb(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if self.documents.thumb_blocked(id) {
             return;

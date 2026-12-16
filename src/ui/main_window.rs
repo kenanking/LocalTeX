@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::chrome::{chrome, workspace_height};
 use super::draw::DrawBoard;
-use super::history::{HistoryPane, SIDEBAR_MAX, SIDEBAR_MIN, SidebarFold};
+use super::history::{HistoryPane, SIDEBAR_MAX, SIDEBAR_MIN, SidebarFold, history_metadata};
 use super::intake::{
     INTAKE_COMPLETE_HOLD, INTAKE_PLATEN_OUT, INTAKE_REJECT_HOLD, IntakeKind, IntakePhase,
     IntakePresentation, intake_feedback_duration, render_intake_overlay, slots_from_batch,
@@ -735,6 +735,17 @@ impl gpui::Render for MainWindow {
             ) && self.preview.sel.borrow().selected_text().is_some()
             {
                 t("chrome.ctrl_c_to_copy")
+            } else if self.intake.is_none()
+                && matches!(status_kind, theme::StatusKind::Ready)
+                && matches!(self.view, View::Library)
+                && self.snip_list_focus.is_focused(window)
+                && window.last_input_was_keyboard()
+                && let Some(doc) = state.selected_doc()
+            {
+                history_metadata(
+                    doc.created_at,
+                    doc.image.pixels().map(|image| image.dimensions()),
+                )
             } else {
                 status_label
             };
