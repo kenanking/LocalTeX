@@ -60,9 +60,13 @@ impl Seat {
 }
 
 pub fn claim() -> Claim {
-    match claim_at(&Endpoint {
-        kind: EndpointKind::Product,
-    }) {
+    // The interactive test must not reveal an installed copy and exit without opening its window.
+    let kind = if cfg!(all(test, target_os = "windows")) {
+        EndpointKind::Isolated(format!("ui-{}", std::process::id()))
+    } else {
+        EndpointKind::Product
+    };
+    match claim_at(&Endpoint { kind }) {
         Ok(claim) => claim,
         Err(err) => {
             eprintln!("{APP_SLUG}: instance: {err}");
