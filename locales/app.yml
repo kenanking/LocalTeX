@@ -518,7 +518,7 @@ intake.drop:
   zh-CN: 松开鼠标开始识别
 intake.recognizing:
   en: Recognizing
-  zh-CN: 识别中
+  zh-CN: 正在识别
 intake.complete:
   en: Complete
   zh-CN: 完成

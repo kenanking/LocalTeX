@@ -288,6 +288,16 @@ impl MainWindow {
                 .sync(&batch)
         };
 
+        if self
+            .intake
+            .as_ref()
+            .is_some_and(IntakePresentation::show_result_immediately)
+        {
+            self.intake = None;
+            self.release_intake_polaroids(cx);
+            self.acknowledge_intake(batch.generation, cx);
+            return;
+        }
         if is_new && batch.items.is_empty() {
             self.schedule_intake_reject(batch.generation, cx);
         }

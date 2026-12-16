@@ -229,6 +229,10 @@ impl IntakePresentation {
         self.counts.images > 0 && self.done == self.counts.images && !self.has_active_feedback()
     }
 
+    pub fn show_result_immediately(&self) -> bool {
+        self.counts.images == 1 && self.counts.skipped == 0 && self.succeeded == 1
+    }
+
     fn has_active_feedback(&self) -> bool {
         self.visible_cards()
             .any(|(_, card)| card.visual == IntakeVisual::Feedback)
@@ -254,7 +258,7 @@ impl IntakePresentation {
             return (theme::StatusKind::Error, t("intake.no_images_drop"));
         }
         let (done, total) = self.progress();
-        if self.phase != IntakePhase::Running {
+        if self.phase != IntakePhase::Running || done == total {
             let kind = if self.failed > 0 {
                 theme::StatusKind::Error
             } else if self.empty > 0 {
@@ -263,6 +267,9 @@ impl IntakePresentation {
                 theme::StatusKind::Ready
             };
             return (kind, self.result_summary());
+        }
+        if total == 1 {
+            return (theme::StatusKind::Busy, t("intake.recognizing"));
         }
         (
             theme::StatusKind::Busy,
@@ -365,15 +372,17 @@ pub(crate) fn render_intake_overlay(
                 .text_color(title_color)
                 .child(title),
         )
-        .child(
-            div()
-                .mt_2()
-                .text_sm()
-                .text_color(rgb(theme::MUTED))
-                .child(sub),
-        );
+        .when(!sub.is_empty(), |d| {
+            d.child(
+                div()
+                    .mt_2()
+                    .text_sm()
+                    .text_color(rgb(theme::MUTED))
+                    .child(sub),
+            )
+        });
     let progress = batch
-        .filter(|batch| batch.counts.images > 0)
+        .filter(|batch| batch.counts.images > 1)
         .map(render_progress);
     let reel = batch
         .filter(|batch| batch.phase == IntakePhase::Running)
@@ -823,8 +832,11 @@ fn intake_copy(
             return (t("intake.no_images"), t("intake.only_formats"));
         }
         let (done, total) = batch.progress();
-        if batch.phase != IntakePhase::Running {
+        if batch.phase != IntakePhase::Running || done == total {
             return (t("intake.complete"), batch.result_summary());
+        }
+        if total == 1 {
+            return (t("intake.recognizing"), String::new());
         }
         let current = (done + 1).min(total);
         return (
@@ -1037,11 +1049,50 @@ mod tests {
     }
 
     #[test]
+    fn single_success_reveals_the_result_without_counting_or_waiting_for_feedback() {
+        let mut batch = IntakeBatch::from_paths(vec!["a.png".into()], 0, 1);
+        let (mut presentation, _) = IntakePresentation::new(&batch);
+        assert!(!presentation.show_result_immediately());
+        assert_eq!(presentation.status().1, t("intake.recognizing"));
+        assert_eq!(
+            intake_copy(IntakeKind::Flash, presentation.counts, Some(&presentation)),
+            (t("intake.recognizing"), String::new())
+        );
+        assert!(batch.finish_key(1, IntakeWork::Succeeded));
+        presentation.sync(&batch);
+        assert!(presentation.show_result_immediately());
+        assert!(IntakePresentation::new(&batch).0.show_result_immediately());
+    }
+
+    #[test]
+    fn expanded_and_mixed_imports_keep_the_summary() {
+        let mut batch = IntakeBatch::from_paths(vec!["a.png".into()], 0, 1);
+        let (mut presentation, _) = IntakePresentation::new(&batch);
+        batch.extend(vec!["b.png".into()], 0);
+        assert!(batch.finish_key(1, IntakeWork::Succeeded));
+        presentation.sync(&batch);
+        assert!(!presentation.show_result_immediately());
+        assert_eq!(presentation.progress(), (1, 2));
+        assert!(batch.finish_key(2, IntakeWork::Succeeded));
+        presentation.sync(&batch);
+        assert!(!presentation.show_result_immediately());
+        assert_eq!(
+            intake_copy(IntakeKind::Flash, presentation.counts, Some(&presentation)).0,
+            t("intake.complete")
+        );
+
+        let mut mixed = IntakeBatch::from_paths(vec!["a.png".into()], 1, 2);
+        assert!(mixed.finish_key(1, IntakeWork::Succeeded));
+        assert!(!IntakePresentation::new(&mixed).0.show_result_immediately());
+    }
+
+    #[test]
     fn empty_result_finishes_without_success_feedback() {
         let mut batch = IntakeBatch::from_paths(vec![PathBuf::from("blank.png")], 0, 8);
         batch.bind_item(1, uuid::Uuid::nil());
         assert!(batch.finish_id(uuid::Uuid::nil(), IntakeWork::Empty));
         let (mut presentation, sync) = IntakePresentation::new(&batch);
+        assert!(!presentation.show_result_immediately());
         assert!(!sync.feedback[0].succeeded);
         assert_eq!(presentation.progress(), (1, 1));
         presentation.phase = IntakePhase::Complete;
