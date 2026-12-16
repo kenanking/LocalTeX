@@ -127,6 +127,12 @@ impl MainWindow {
         let orig_focus = cx.focus_handle();
         let draw_focus = cx.focus_handle().tab_stop(true);
         window.focus(&snip_list_focus, cx);
+        cx.on_focus_lost(window, |this, window, cx| {
+            if matches!(this.view, View::Library) {
+                window.focus(&this.snip_list_focus, cx);
+            }
+        })
+        .detach();
         #[cfg(target_os = "linux")]
         window.set_client_inset(px(0.));
         let state_for_close = state.clone();
@@ -883,6 +889,7 @@ impl gpui::Render for MainWindow {
                     .w_full()
                     .when(matches!(view, View::Library), |d| {
                         d.when(has_docs, |d| d.child(history))
+                            .when(!has_docs, |d| d.track_focus(&self.snip_list_focus))
                             .child(detail)
                             .when(orig_open, |d| {
                                 d.child(self.render_orig_overlay(window, workspace_h, cx))

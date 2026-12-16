@@ -10,12 +10,13 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId,
 };
+use windows::Win32::UI::Accessibility::{UiaDisconnectAllProviders, UiaReturnRawElementProvider};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetActiveWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, ClipCursor, EnumWindows, GWL_EXSTYLE,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SW_HIDE, SW_RESTORE, SetForegroundWindow, ShowCursor, ShowWindow, WM_ENDSESSION,
-    WM_QUERYENDSESSION, WS_EX_TOOLWINDOW,
+    SW_HIDE, SW_RESTORE, SetForegroundWindow, ShowCursor, ShowWindow, WM_DESTROY, WM_ENDSESSION,
+    WM_GETOBJECT, WM_QUERYENDSESSION, WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
 
@@ -30,6 +31,7 @@ const ICONIFY_DEADLINE: Duration = Duration::from_millis(700);
 const ICONIFY_FALLBACK: Duration = Duration::from_millis(280);
 
 static OS_CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
+static UIA_DISCONNECTING: AtomicBool = AtomicBool::new(false);
 static SESSION_HOOK: Mutex<Option<isize>> = Mutex::new(None);
 static SESSION_TX: Mutex<Option<Sender<DesktopCmd>>> = Mutex::new(None);
 
@@ -52,6 +54,14 @@ pub(crate) fn session_pending() -> bool {
 pub(crate) fn install_session_end_hook(tx: Sender<DesktopCmd>) {
     *SESSION_TX.lock().expect("session sender") = Some(tx);
     attach_main_window();
+}
+
+pub(crate) fn disconnect_accessibility() {
+    // UI Automation can re-enter WM_GETOBJECT while disconnecting the AccessKit provider.
+    UIA_DISCONNECTING.store(true, Ordering::Release);
+    if let Err(err) = unsafe { UiaDisconnectAllProviders() } {
+        eprintln!("{APP_SLUG}: disconnect UI Automation: {err}");
+    }
 }
 
 pub(crate) fn attach_main_window() {
@@ -95,6 +105,10 @@ unsafe extern "system" fn session_proc(
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY;
     match message {
+        WM_GETOBJECT if UIA_DISCONNECTING.load(Ordering::Acquire) => return LRESULT(0),
+        WM_DESTROY => {
+            let _ = unsafe { UiaReturnRawElementProvider(hwnd, WPARAM(0), LPARAM(0), None) };
+        }
         WM_QUERYENDSESSION => {
             SESSION_PENDING.store(true, Ordering::Release);
             let saved = flush_session();

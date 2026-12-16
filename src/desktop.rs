@@ -21,7 +21,10 @@ mod other;
 #[cfg(target_os = "windows")]
 mod win;
 #[cfg(target_os = "windows")]
-pub(crate) use win::{attach_main_window, main_is_visible, session_pending, set_session_writers};
+pub(crate) use win::{
+    attach_main_window, disconnect_accessibility, main_is_visible, session_pending,
+    set_session_writers,
+};
 #[cfg(target_os = "windows")]
 mod win_clipboard;
 #[cfg(target_os = "windows")]

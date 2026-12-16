@@ -68,8 +68,7 @@ impl PreviewSel {
         let ia = self.flow_index(&start.key)?;
         let ib = self.flow_index(&end.key)?;
         let mut out = String::new();
-        for i in ia..=ib {
-            let (_, text) = &self.blocks[i];
+        for (i, (_, text)) in self.blocks.iter().enumerate().take(ib + 1).skip(ia) {
             if i > ia {
                 out.push_str("\n\n");
             }
@@ -491,16 +490,22 @@ mod tests {
 
     #[test]
     fn selected_text_reverse_drag() {
-        let mut sel = flow_sel(&[("p-0", "aaa"), ("p-1", "bbb")]);
+        let mut sel = flow_sel(&[
+            ("p-0", "before"),
+            ("p-1", "aaa"),
+            ("p-2", "middle"),
+            ("p-3", "bbb"),
+            ("p-4", "after"),
+        ]);
         sel.anchor = Caret {
-            key: "p-1".into(),
+            key: "p-3".into(),
             offset: 2,
         };
         sel.head = Caret {
-            key: "p-0".into(),
+            key: "p-1".into(),
             offset: 1,
         };
-        assert_eq!(sel.selected_text().as_deref(), Some("aa\n\nbb"));
+        assert_eq!(sel.selected_text().as_deref(), Some("aa\n\nmiddle\n\nbb"));
     }
 
     #[test]

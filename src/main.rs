@@ -135,6 +135,12 @@ fn run(mut seat: instance::Seat) {
             // Hotkey manager must be created on this GPUI UI thread (Windows
             // win32 loop / macOS main thread). Event recv is forwarded off-thread.
             let (tx, rx) = desktop::spawn();
+            #[cfg(target_os = "windows")]
+            cx.on_app_quit(|_| {
+                desktop::disconnect_accessibility();
+                std::future::ready(())
+            })
+            .detach();
             seat.serve(tx);
             seat.hold();
             state.update(cx, |state, _| {
