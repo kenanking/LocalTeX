@@ -1,6 +1,6 @@
 use gpui::{
-    Context, CursorStyle, Entity, MouseButton, MouseDownEvent, SharedString, div, img, prelude::*,
-    px, rgb,
+    Context, CursorStyle, Entity, Focusable, MouseButton, MouseDownEvent, SharedString, div, img,
+    prelude::*, px, rgb,
 };
 use uuid::Uuid;
 
@@ -33,6 +33,7 @@ impl MainWindow {
         capturing: bool,
         copy_pane_w: f32,
         workspace_h: f32,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         if self.orig_strip.bind_doc(self.state.read(cx).selected())
@@ -130,8 +131,6 @@ impl MainWindow {
             .read(cx)
             .selected_doc()
             .is_some_and(|d| d.is_edited());
-        let can_undo = self.source_panel.editor.read(cx).can_undo();
-        let can_redo = self.source_panel.editor.read(cx).can_redo();
         let (orig_copied, reveal_enabled) = {
             let state = self.state.read(cx);
             (
@@ -306,14 +305,7 @@ impl MainWindow {
                     .when(stacked, |d| d.flex_col().py_2().gap(px(6.)))
                     .when(!stacked, |d| d.py_3())
                     .when(source_open, |d| {
-                        d.child(self.render_source_panel(
-                            edited,
-                            can_undo,
-                            can_redo,
-                            side_w,
-                            copy.wrapped,
-                            cx,
-                        ))
+                        d.child(self.render_source_panel(edited, side_w, copy.wrapped, window, cx))
                     })
                     .when(side_w.is_some(), |d| {
                         d.child(self.render_source_split(copy_pane_w, cx))
@@ -328,10 +320,9 @@ impl MainWindow {
     fn render_source_panel(
         &self,
         edited: bool,
-        can_undo: bool,
-        can_redo: bool,
         side_w: Option<f32>,
         copy_wrapped: bool,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let entity = cx.entity();
@@ -342,6 +333,10 @@ impl MainWindow {
         self.source_panel
             .editor
             .update(cx, |ed, cx| ed.set_content_font(font, cx));
+        let editor = self.source_panel.editor.read(cx);
+        let can_undo = editor.can_undo();
+        let can_redo = editor.can_redo();
+        let focused = editor.focus_handle(cx).is_focused(window);
         let stacked = side_w.is_none();
         div()
             .id("source-panel")
@@ -353,7 +348,11 @@ impl MainWindow {
             })
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(if focused {
+                theme::ACCENT
+            } else {
+                theme::BORDER
+            }))
             .bg(rgb(theme::BG))
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

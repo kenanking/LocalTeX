@@ -256,7 +256,7 @@ impl MainWindow {
             uniform_list(
                 "history-rows",
                 ids.len(),
-                move |range: Range<usize>, _window: &mut Window, cx: &mut App| {
+                move |range: Range<usize>, window: &mut Window, cx: &mut App| {
                     let vis = (range.end - range.start).max(1);
                     let pad = vis.saturating_mul(THUMB_VIEWPORT_MULT.saturating_sub(1)) / 2;
                     let keep_start = range.start.saturating_sub(pad);
@@ -291,18 +291,25 @@ impl MainWindow {
                         });
                     }
                     let state = state_ent.read(cx);
+                    let keyboard_focus =
+                        list_focus.is_focused(window) && window.last_input_was_keyboard();
                     range
                         .map(|idx| {
                             let id = ids[idx];
+                            let selected = selected == Some(id);
                             history_row(
                                 id,
-                                selected == Some(id),
+                                selected,
                                 collapsed,
                                 state,
                                 media.borrow().thumb(id),
                                 list_focus.clone(),
                                 state_ent.clone(),
                             )
+                            .when(selected && keyboard_focus, |d| {
+                                d.border_color(rgb(theme::ACCENT))
+                            })
+                            .into_any_element()
                         })
                         .collect()
                 },
@@ -450,7 +457,7 @@ fn history_row(
     thumb: Option<std::sync::Arc<gpui::RenderImage>>,
     list_focus: gpui::FocusHandle,
     state_ent: gpui::Entity<crate::state::AppState>,
-) -> gpui::AnyElement {
+) -> gpui::Stateful<gpui::Div> {
     let doc = state.doc(id);
     let missing = doc.is_some_and(|d| matches!(d.image, ImageSlot::Missing)) && thumb.is_none();
     let title = doc.map(|d| d.first_line()).unwrap_or_default();
@@ -469,10 +476,12 @@ fn history_row(
         .when(selected, |d| d.aria_active_descendant())
         .w_full()
         .h(px(row_h))
+        .border_1()
+        .border_color(gpui::rgba(0))
         .overflow_hidden()
         .flex()
         .items_center()
-        .when(!collapsed, |d| d.gap_2().px_2())
+        .when(!collapsed, |d| d.gap_2().px(px(7.)))
         .when(collapsed, |d| d.justify_center())
         .rounded_md()
         .cursor_pointer()
@@ -536,7 +545,6 @@ fn history_row(
                     ),
             )
         })
-        .into_any_element()
 }
 
 #[cfg(test)]

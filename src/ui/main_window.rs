@@ -745,7 +745,7 @@ impl gpui::Render for MainWindow {
             (win_w - sidebar - super::detail::DETAIL_GUTTERS).max(112.)
         };
         let workspace_h = workspace_height(viewport.height.into());
-        let detail = self.render_detail(capturing, copy_pane_w, workspace_h, cx);
+        let detail = self.render_detail(capturing, copy_pane_w, workspace_h, window, cx);
         let orig_open = self.orig.open;
         let view = self.view.clone();
         let (has_selected, can_open_docx) = {

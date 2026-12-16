@@ -1,4 +1,4 @@
-use gpui::{Rgba, rgb, rgba};
+use gpui::{BoxShadow, Rgba, StyleRefinement, Styled, px, rgb, rgba};
 
 pub const BG: u32 = 0xf6f5f6;
 pub const BG_RAISED: u32 = 0xffffff;
@@ -25,6 +25,13 @@ pub const SEG_NEUTRAL: u32 = 0x94a3b8;
 
 pub fn accent_soft() -> Rgba {
     rgb(ACCENT_SOFT_FILL)
+}
+
+pub fn focus_ring(style: StyleRefinement) -> StyleRefinement {
+    style.shadow(vec![
+        BoxShadow::new(px(0.), px(0.), rgb(ACCENT).into()).spread_radius(px(2.)),
+        BoxShadow::new(px(0.), px(0.), rgb(BG_RAISED).into()).spread_radius(px(1.)),
+    ])
 }
 
 pub fn danger_soft() -> Rgba {

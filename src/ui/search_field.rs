@@ -488,6 +488,7 @@ impl Render for SearchField {
             .items_center()
             .key_context("SearchField")
             .track_focus(&self.focus_handle)
+            .focus(|style| style.border_color(rgb(theme::ACCENT)))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
