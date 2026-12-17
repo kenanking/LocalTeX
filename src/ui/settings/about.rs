@@ -214,6 +214,7 @@ fn message(updater: &Updater) -> (String, String, u32) {
             let package = t(match target.package {
                 Package::Setup => "update.package_setup",
                 Package::Zip => "update.package_zip",
+                Package::AppImage => "update.package_appimage",
                 Package::Deb => "update.package_deb",
                 Package::Tar => "update.package_tar",
             });
@@ -244,7 +245,7 @@ fn message(updater: &Updater) -> (String, String, u32) {
         Status::Ready => {
             let update = updater.target.as_ref().unwrap();
             let hint = match update.package {
-                Package::Setup => "update.restart_hint",
+                Package::Setup | Package::AppImage => "update.restart_hint",
                 Package::Deb => "update.deb_hint",
                 _ => "update.extract_hint",
             };
@@ -254,12 +255,17 @@ fn message(updater: &Updater) -> (String, String, u32) {
                 theme::OK,
             )
         }
+        Status::InstallFailed if updater.target.as_ref().unwrap().package == Package::AppImage => (
+            t("transfer.install_failed"),
+            t("update.appimage_failed"),
+            theme::DANGER,
+        ),
         Status::InstallFailed => (
             t("transfer.install_failed"),
             rust_i18n::t!("update.finish_failed", version = VERSION).into_owned(),
             theme::DANGER,
         ),
-        Status::Installing if updater.target.as_ref().unwrap().package == Package::Setup => {
+        Status::Installing if updater.target.as_ref().unwrap().package.restarts() => {
             (t("transfer.installing"), t("update.saving"), theme::TEXT)
         }
         Status::Installing => (t("transfer.verifying"), t("update.handoff"), theme::TEXT),
@@ -341,7 +347,7 @@ fn update_card(
         )),
         Status::Ready | Status::InstallFailed => {
             let package = updater.target.as_ref().unwrap().package;
-            let label = if package == Package::Setup && updater.status == Status::InstallFailed {
+            let label = if package.restarts() && updater.status == Status::InstallFailed {
                 "update.retry"
             } else {
                 package.action_label()

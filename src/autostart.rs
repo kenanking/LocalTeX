@@ -14,6 +14,7 @@ pub fn apply(enabled: bool) -> anyhow::Result<()> {
 #[cfg(target_os = "linux")]
 fn platform_apply(enabled: bool) -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
+    let exe = crate::update::appimage::current(&exe).unwrap_or(exe);
     apply_linux_at(enabled, &linux_desktop_path()?, &exe)?;
     Ok(())
 }
@@ -35,6 +36,15 @@ pub(crate) fn quoted_command(exe: &Path) -> String {
 }
 
 fn autostart_command(exe: &Path) -> String {
+    #[cfg(target_os = "linux")]
+    if crate::update::appimage::extracted()
+        && std::env::var_os("APPIMAGE").as_deref() == Some(exe.as_os_str())
+    {
+        return format!(
+            "{} --appimage-extract-and-run --autostart",
+            quoted_command(exe)
+        );
+    }
     format!("{} --autostart", quoted_command(exe))
 }
 

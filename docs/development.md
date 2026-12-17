@@ -95,13 +95,17 @@ For an isolated Windows UI session, set an absolute, disposable `LOCALTEX_TEST_R
 Both scripts build the release binary and write application-only packages to `dist/`:
 
 - **Windows:** installer and ZIP. Building the installer requires Inno Setup 7.
-- **Linux:** DEB and tar.gz. DEB packaging also requires `dpkg-dev`.
+- **Linux** produces an AppImage, a DEB, and a tar.gz archive. Install `dpkg-dev`, `curl`, and `squashfs-tools` for packaging.
+
+The Linux script verifies the SHA-256 digest of the [AppImage runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) and caches it under `target/appimage/20251108/`. For offline builds, put the matching `runtime-x86_64` or `runtime-aarch64` there first. Update both digests and the bundled runtime license when changing runtimes. The AppImage uses the system graphics libraries and the same glibc baseline as the other Linux packages.
 
 For an older portable installation, keep its `models/` or `share/localtex/models/` directory until the new app has imported the weights. The Debian pre-install script preserves old package-owned weights in `/var/lib/localtex/models` before dpkg removes them.
 
 ### Application updates
 
-**Settings → About** checks the latest stable GitHub release. The default is a background check one second after restoring local state and every six hours thereafter. Manual mode disables scheduled requests. Background downloads are opt-in, respect a user pause across restarts, and never install without confirmation. LocalTeX selects the installer for a registered Windows installation, the DEB for a dpkg installation, or a portable archive elsewhere. The `updates/` directory under the app data directory holds pending downloads. A new process confirms the version after installation.
+**Settings → About** checks the latest stable GitHub release. The default is a background check one second after restoring local state and every six hours thereafter. Manual mode disables scheduled requests. Background downloads are opt-in, respect a user pause across restarts, and never install without confirmation. LocalTeX selects the installer for a registered Windows installation, an AppImage for a running AppImage, the DEB for a dpkg installation, or a portable archive elsewhere. The `updates/` directory under the app data directory holds pending downloads.
+
+AppImage updates require a writable directory with space for a second copy and support for atomic file exchange. After saving work, LocalTeX verifies the copy in that directory, swaps it with the running image, and restarts at the same path. A failed `exec` swaps the previous image back. The new version removes the backup after confirming the upgrade. Both FUSE mounts and `--appimage-extract-and-run` use the persistent AppImage path for updates and autostart.
 
 The publish job signs the exact bytes of `SHA256SUMS` with the Ed25519 private key in the Actions secret `LOCALTEX_UPDATE_SIGNING_KEY` (PKCS#8 PEM). It verifies the detached signature against [the public key](../resources/update-key.der) before publishing `SHA256SUMS.sig`. Keep the private key out of the repository and use the same key across releases. Changing the embedded key breaks the update path for installed clients that trust the previous key.
 

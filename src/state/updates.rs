@@ -5,7 +5,7 @@ use gpui::{AppContext, Context, DedicatedExecutor};
 use super::{AppState, PersistenceState};
 use crate::download::{Phase, Problem, Transfer};
 use crate::prefs::UpdateMode;
-use crate::update::{self, Package, Status, Updater, check_error};
+use crate::update::{self, Status, Updater, check_error};
 
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(1);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -233,7 +233,7 @@ impl AppState {
     }
 
     pub fn update_blocker(&self, has_ink: bool) -> Option<&'static str> {
-        if self.updater.target.as_ref()?.package != Package::Setup {
+        if !self.updater.target.as_ref()?.package.restarts() {
             return None;
         }
         if self.models.busy() {
@@ -269,7 +269,7 @@ impl AppState {
         self.updater.status = Status::Installing;
         self.refresh_update_tray();
         cx.notify();
-        if target.package == Package::Setup {
+        if target.package.restarts() {
             self.quit_after_save(Some(target), cx);
             return;
         }

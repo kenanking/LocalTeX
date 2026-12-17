@@ -14,14 +14,23 @@ need() {
 need tar
 need install
 need rustc
+need dpkg-deb
+need mksquashfs
+need sha256sum
 
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 test -n "$VERSION"
 TARGET="$(rustc -vV | sed -n 's/^host: //p')"
 ARCH="$(uname -m)"
 case "$ARCH" in
-  x86_64) DEB_ARCH=amd64 ;;
-  aarch64) DEB_ARCH=arm64 ;;
+  x86_64)
+    DEB_ARCH=amd64
+    RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+    ;;
+  aarch64)
+    DEB_ARCH=arm64
+    RUNTIME_SHA256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+    ;;
   *)
     echo "localtex: unsupported arch $ARCH" >&2
     exit 1
@@ -61,7 +70,6 @@ ARCHIVE="$OUT/${PACKAGE}.tar.gz"
 tar -C "$STAGE" -czf "$ARCHIVE" "$PACKAGE"
 echo "localtex: wrote $ARCHIVE"
 
-need dpkg-deb
 DEB_ROOT="$STAGE/deb"
 install_app_tree "$DEB_ROOT/usr"
 install -Dm644 "$ROOT/LICENSE" "$DEB_ROOT/usr/share/doc/localtex/copyright"
@@ -86,3 +94,29 @@ EOF
 DEB="$OUT/localtex_${VERSION}_${DEB_ARCH}.deb"
 dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DEB"
 echo "localtex: wrote $DEB"
+
+RUNTIME_VERSION=20251108
+RUNTIME="$ROOT/target/appimage/$RUNTIME_VERSION/runtime-$ARCH"
+if [[ ! -f "$RUNTIME" ]] || ! echo "$RUNTIME_SHA256  $RUNTIME" | sha256sum --check --status; then
+  need curl
+  curl --fail --location --silent --show-error --retry 3 --proto '=https' \
+    "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_VERSION/runtime-$ARCH" \
+    --output "$STAGE/runtime"
+  echo "$RUNTIME_SHA256  $STAGE/runtime" | sha256sum --check
+  install -Dm644 "$STAGE/runtime" "$RUNTIME"
+fi
+
+APPDIR="$STAGE/LocalTeX.AppDir"
+mkdir "$APPDIR"
+mv "$PREFIX" "$APPDIR/usr"
+install -Dm644 "$ROOT/resources/linux/appimage-runtime.LICENSE" \
+  "$APPDIR/usr/share/licenses/appimage-runtime/LICENSE"
+ln -s usr/bin/localtex "$APPDIR/AppRun"
+ln -s usr/share/applications/com.localtex.app.desktop "$APPDIR/com.localtex.app.desktop"
+ln -s usr/share/icons/hicolor/scalable/apps/com.localtex.app.svg "$APPDIR/com.localtex.app.svg"
+ln -s com.localtex.app.svg "$APPDIR/.DirIcon"
+mksquashfs "$APPDIR" "$STAGE/app.squashfs" -noappend -all-root -no-progress -comp zstd
+APPIMAGE="$OUT/LocalTeX-$VERSION-$ARCH.AppImage"
+cat "$RUNTIME" "$STAGE/app.squashfs" > "$APPIMAGE"
+chmod +x "$APPIMAGE"
+echo "localtex: wrote $APPIMAGE"

@@ -11,6 +11,9 @@ use crate::download::{self, Phase, Problem, ReleaseAsset, Reporter, Transfer};
 use crate::identity;
 use crate::prefs::{Prefs, UpdateMode};
 
+#[cfg(target_os = "linux")]
+pub(crate) mod appimage;
+
 const PUBLIC_KEY: &[u8; 44] = include_bytes!("../resources/update-key.der");
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -27,14 +30,19 @@ pub fn check_error(problem: Problem) -> &'static str {
 pub enum Package {
     Setup,
     Zip,
+    AppImage,
     Deb,
     Tar,
 }
 
 impl Package {
+    pub fn restarts(self) -> bool {
+        matches!(self, Self::Setup | Self::AppImage)
+    }
+
     pub fn action_label(self) -> &'static str {
         match self {
-            Self::Setup => "update.install",
+            Self::Setup | Self::AppImage => "update.install",
             Self::Deb => "update.open_deb",
             Self::Zip | Self::Tar => "update.open_dir",
         }
@@ -53,6 +61,9 @@ impl Package {
         }
         #[cfg(target_os = "linux")]
         {
+            if appimage::current(&exe).is_some() {
+                return Ok(Self::AppImage);
+            }
             let installed = exe == Path::new("/usr/bin/localtex")
                 && Path::new("/var/lib/dpkg/info/localtex.list").is_file();
             Ok(if installed { Self::Deb } else { Self::Tar })
@@ -64,6 +75,9 @@ impl Package {
         Ok(match (self, arch) {
             (Self::Setup, "x86_64") => format!("LocalTeX-{version}-x86_64-Setup.exe"),
             (Self::Zip, "x86_64") => format!("localtex-{version}-x86_64-pc-windows-msvc.zip"),
+            (Self::AppImage, "x86_64" | "aarch64") => {
+                format!("LocalTeX-{version}-{arch}.AppImage")
+            }
             (Self::Deb, "x86_64") => format!("localtex_{version}_amd64.deb"),
             (Self::Deb, "aarch64") => format!("localtex_{version}_arm64.deb"),
             (Self::Tar, "x86_64" | "aarch64") => {
@@ -250,6 +264,11 @@ impl Update {
         let (path, _guard) = self
             .verified_file(&dir, PUBLIC_KEY)
             .context(Problem::Integrity)?;
+        #[cfg(target_os = "linux")]
+        if self.package == Package::AppImage {
+            appimage::install(self, _guard, &dir).context(Problem::Install)?;
+            return Ok(None);
+        }
         #[cfg(target_os = "windows")]
         if self.package == Package::Setup {
             let exe = std::env::current_exe().context(Problem::Install)?;
@@ -348,8 +367,13 @@ impl Updater {
         let marker = dir.join("installing");
         let path = dir.join(name);
         let partial = download::partial(dir, &update.sha256);
-        let attempted = fs::read_to_string(&marker).is_ok_and(|v| v == update.version);
+        let attempt = fs::read_to_string(&marker).unwrap_or_default();
+        let attempted = attempt.lines().next() == Some(&update.version);
         if attempted {
+            #[cfg(target_os = "linux")]
+            if update.package == Package::AppImage && current == update.version {
+                appimage::finish(&attempt);
+            }
             let _ = fs::remove_file(marker);
         }
         if stable_version(&update.version)? <= Version::parse(current)? {
@@ -442,6 +466,7 @@ mod tests {
         for (package, name) in [
             (Package::Setup, "LocalTeX-1.2.3-x86_64-Setup.exe"),
             (Package::Zip, "localtex-1.2.3-x86_64-pc-windows-msvc.zip"),
+            (Package::AppImage, "LocalTeX-1.2.3-x86_64.AppImage"),
             (Package::Deb, "localtex_1.2.3_amd64.deb"),
             (
                 Package::Tar,
@@ -452,7 +477,7 @@ mod tests {
         }
     }
 
-    fn signed_release() -> (Update, [u8; 44]) {
+    pub(super) fn signed_release() -> (Update, [u8; 44]) {
         let key = Ed25519KeyPair::from_seed_unchecked(&[71; 32]).unwrap();
         let mut der = *PUBLIC_KEY;
         assert_eq!(&der[..12], &[48, 42, 48, 5, 6, 3, 43, 101, 112, 3, 33, 0]);

@@ -958,6 +958,9 @@ update.package_zip:
 update.package_deb:
   en: "Debian package"
   zh-CN: "Linux 安装包"
+update.package_appimage:
+  en: "Linux AppImage"
+  zh-CN: "Linux AppImage"
 update.package_tar:
   en: "Portable tar.gz"
   zh-CN: "Linux 便携包"
@@ -1006,6 +1009,9 @@ update.retry:
 update.finish_failed:
   en: "Still running %{version}. Close programs using LocalTeX files and retry."
   zh-CN: "仍在使用 %{version}。关闭占用安装文件的程序后重试。"
+update.appimage_failed:
+  en: "Check free space and write access to the AppImage folder, then retry."
+  zh-CN: "请检查磁盘剩余空间和 AppImage 所在文件夹的写入权限，然后重试。"
 update.saving:
   en: "Saving your work and verifying the installer…"
   zh-CN: "正在保存工作并校验安装包…"

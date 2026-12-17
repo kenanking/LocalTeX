@@ -41,7 +41,14 @@ Download the screenshot model (226 MB) from the home screen. The drawing board o
 
 When a download is ready, the main window offers to install it. Choose **Later** to dismiss the prompt for that version, even across restarts. The tray menu and **About** keep the update available.
 
-On an installed Windows copy, choose **Restart and install** when you're ready. Debian packages open in the system installer. For a portable copy, open the download location, quit LocalTeX and extract the archive. If your version has no About tab, upgrade once from [Releases](https://github.com/kenanking/LocalTeX/releases).
+| Package | How to update |
+|---|---|
+| Windows installer | Choose **Restart and install**. LocalTeX saves your work, installs the update, and reopens. |
+| Linux AppImage | Choose **Restart and install**. LocalTeX replaces the file in place and reopens at the same path. |
+| Linux DEB | Open the system installer, confirm the upgrade, and reopen LocalTeX. |
+| ZIP or tar.gz | Open the download location, quit LocalTeX, and extract the new archive. |
+
+For AppImage updates, save the file in a writable folder, mark it executable, and launch it from there. If FUSE is unavailable, run it with `--appimage-extract-and-run`. The same X11 and Ubuntu requirements apply. If your version has no About tab, upgrade once from [Releases](https://github.com/kenanking/LocalTeX/releases).
 
 ## Feedback
 
