@@ -71,19 +71,17 @@ impl Package {
     }
 
     fn file_name(self, version: &str) -> Result<String> {
-        let arch = std::env::consts::ARCH;
-        Ok(match (self, arch) {
-            (Self::Setup, "x86_64") => format!("LocalTeX-{version}-x86_64-Setup.exe"),
-            (Self::Zip, "x86_64") => format!("localtex-{version}-x86_64-pc-windows-msvc.zip"),
-            (Self::AppImage, "x86_64" | "aarch64") => {
-                format!("LocalTeX-{version}-{arch}.AppImage")
-            }
-            (Self::Deb, "x86_64") => format!("localtex_{version}_amd64.deb"),
-            (Self::Deb, "aarch64") => format!("localtex_{version}_arm64.deb"),
-            (Self::Tar, "x86_64" | "aarch64") => {
-                format!("localtex-{version}-{arch}-unknown-linux-gnu.tar.gz")
-            }
+        let arch = match (self, std::env::consts::ARCH) {
+            (_, "x86_64") => "x86_64",
+            (Self::AppImage | Self::Deb | Self::Tar, "aarch64") => "arm64",
             _ => anyhow::bail!("unsupported architecture"),
+        };
+        Ok(match self {
+            Self::Setup => format!("LocalTeX-v{version}-Windows-{arch}-Setup.exe"),
+            Self::Zip => format!("LocalTeX-v{version}-Windows-{arch}-Portable.zip"),
+            Self::AppImage => format!("LocalTeX-v{version}-Linux-{arch}.AppImage"),
+            Self::Deb => format!("LocalTeX-v{version}-Linux-{arch}.deb"),
+            Self::Tar => format!("LocalTeX-v{version}-Linux-{arch}-Portable.tar.gz"),
         })
     }
 }
@@ -464,14 +462,11 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     fn package_names_match_the_bundlers() {
         for (package, name) in [
-            (Package::Setup, "LocalTeX-1.2.3-x86_64-Setup.exe"),
-            (Package::Zip, "localtex-1.2.3-x86_64-pc-windows-msvc.zip"),
-            (Package::AppImage, "LocalTeX-1.2.3-x86_64.AppImage"),
-            (Package::Deb, "localtex_1.2.3_amd64.deb"),
-            (
-                Package::Tar,
-                "localtex-1.2.3-x86_64-unknown-linux-gnu.tar.gz",
-            ),
+            (Package::Setup, "LocalTeX-v1.2.3-Windows-x86_64-Setup.exe"),
+            (Package::Zip, "LocalTeX-v1.2.3-Windows-x86_64-Portable.zip"),
+            (Package::AppImage, "LocalTeX-v1.2.3-Linux-x86_64.AppImage"),
+            (Package::Deb, "LocalTeX-v1.2.3-Linux-x86_64.deb"),
+            (Package::Tar, "LocalTeX-v1.2.3-Linux-x86_64-Portable.tar.gz"),
         ] {
             assert_eq!(package.file_name("1.2.3").unwrap(), name);
         }

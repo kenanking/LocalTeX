@@ -21,7 +21,7 @@ $Arch = switch ($osArch) {
     "X64" { "x86_64" }
     default { throw "localtex: unsupported Windows arch $osArch" }
 }
-$Target = "$Arch-pc-windows-msvc"
+$Package = "LocalTeX-v$Version-Windows-$Arch"
 
 if (-not $OutDir) { $OutDir = Join-Path $Root "dist" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -58,10 +58,9 @@ try {
     Copy-Item $Bin (Join-Path $Payload "localtex.exe")
     Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Payload "LICENSE")
 
-    $ZipName = "localtex-$Version-$Target.zip"
-    $ZipPath = Join-Path $OutDir $ZipName
+    $ZipPath = Join-Path $OutDir "$Package-Portable.zip"
     if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
-    $ZipRoot = Join-Path $Stage "localtex-$Version-$Target"
+    $ZipRoot = Join-Path $Stage "$Package-Portable"
     New-Item -ItemType Directory -Force -Path $ZipRoot | Out-Null
     Copy-Item -Path (Join-Path $Payload "*") -Destination $ZipRoot -Recurse
     Compress-Archive -Path $ZipRoot -DestinationPath $ZipPath
@@ -103,7 +102,7 @@ try {
         "/DMyAppArch=$Arch" `
         "/DMyAppSetupIcon=$SetupIconDefine"
     if ($LASTEXITCODE -ne 0) { throw "localtex: ISCC failed with $LASTEXITCODE" }
-    Write-Host "localtex: wrote $(Join-Path $OutDir "LocalTeX-$Version-$Arch-Setup.exe")"
+    Write-Host "localtex: wrote $(Join-Path $OutDir "$Package-Setup.exe")"
 } finally {
     if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
 }

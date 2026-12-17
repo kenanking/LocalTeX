@@ -13,21 +13,21 @@ need() {
 
 need tar
 need install
-need rustc
 need dpkg-deb
 need mksquashfs
 need sha256sum
 
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 test -n "$VERSION"
-TARGET="$(rustc -vV | sed -n 's/^host: //p')"
 ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64)
+    PACKAGE_ARCH=x86_64
     DEB_ARCH=amd64
     RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
     ;;
   aarch64)
+    PACKAGE_ARCH=arm64
     DEB_ARCH=arm64
     RUNTIME_SHA256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
     ;;
@@ -39,7 +39,8 @@ esac
 
 OUT="${LOCALTEX_BUNDLE_OUT:-$ROOT/dist}"
 BIN="${LOCALTEX_BUNDLE_BIN:-$ROOT/target/release/localtex}"
-PACKAGE="localtex-${VERSION}-${TARGET}"
+PACKAGE="LocalTeX-v${VERSION}-Linux-${PACKAGE_ARCH}"
+PORTABLE="$PACKAGE-Portable"
 mkdir -p "$OUT"
 
 if [[ "${LOCALTEX_SKIP_BUILD:-}" != "1" ]]; then
@@ -52,7 +53,7 @@ test -x "$BIN" || {
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf -- "$STAGE"' EXIT
-PREFIX="$STAGE/$PACKAGE"
+PREFIX="$STAGE/$PORTABLE"
 
 install_app_tree() {
   local dest="$1"
@@ -66,8 +67,8 @@ install_app_tree() {
 install_app_tree "$PREFIX"
 install -Dm644 "$ROOT/LICENSE" "$PREFIX/share/licenses/localtex/LICENSE"
 
-ARCHIVE="$OUT/${PACKAGE}.tar.gz"
-tar -C "$STAGE" -czf "$ARCHIVE" "$PACKAGE"
+ARCHIVE="$OUT/$PORTABLE.tar.gz"
+tar -C "$STAGE" -czf "$ARCHIVE" "$PORTABLE"
 echo "localtex: wrote $ARCHIVE"
 
 DEB_ROOT="$STAGE/deb"
@@ -91,7 +92,7 @@ Description: Offline screenshot OCR to TeX and Markdown
  Download the screenshot and handwriting models separately in Settings.
 EOF
 
-DEB="$OUT/localtex_${VERSION}_${DEB_ARCH}.deb"
+DEB="$OUT/$PACKAGE.deb"
 dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DEB"
 echo "localtex: wrote $DEB"
 
@@ -116,7 +117,7 @@ ln -s usr/share/applications/com.localtex.app.desktop "$APPDIR/com.localtex.app.
 ln -s usr/share/icons/hicolor/scalable/apps/com.localtex.app.svg "$APPDIR/com.localtex.app.svg"
 ln -s com.localtex.app.svg "$APPDIR/.DirIcon"
 mksquashfs "$APPDIR" "$STAGE/app.squashfs" -noappend -all-root -no-progress -comp zstd
-APPIMAGE="$OUT/LocalTeX-$VERSION-$ARCH.AppImage"
+APPIMAGE="$OUT/$PACKAGE.AppImage"
 cat "$RUNTIME" "$STAGE/app.squashfs" > "$APPIMAGE"
 chmod +x "$APPIMAGE"
 echo "localtex: wrote $APPIMAGE"

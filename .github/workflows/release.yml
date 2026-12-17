@@ -25,7 +25,6 @@ jobs:
       contents: read
       actions: read
     outputs:
-      version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
@@ -50,7 +49,6 @@ jobs:
             echo "::error::No version in Cargo.toml"
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
@@ -89,9 +87,9 @@ jobs:
         with:
           name: linux-x86_64
           path: |
-            dist/localtex-${{ needs.version.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz
-            dist/localtex_${{ needs.version.outputs.version }}_amd64.deb
-            dist/LocalTeX-${{ needs.version.outputs.version }}-x86_64.AppImage
+            dist/LocalTeX-${{ needs.version.outputs.tag }}-Linux-x86_64-Portable.tar.gz
+            dist/LocalTeX-${{ needs.version.outputs.tag }}-Linux-x86_64.deb
+            dist/LocalTeX-${{ needs.version.outputs.tag }}-Linux-x86_64.AppImage
           if-no-files-found: error
 
   windows-x86_64:
@@ -138,8 +136,8 @@ jobs:
         with:
           name: windows-x86_64
           path: |
-            dist/localtex-${{ needs.version.outputs.version }}-x86_64-pc-windows-msvc.zip
-            dist/LocalTeX-${{ needs.version.outputs.version }}-x86_64-Setup.exe
+            dist/LocalTeX-${{ needs.version.outputs.tag }}-Windows-x86_64-Portable.zip
+            dist/LocalTeX-${{ needs.version.outputs.tag }}-Windows-x86_64-Setup.exe
           if-no-files-found: error
 
   publish:
