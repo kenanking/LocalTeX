@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::download::{self, Phase, Problem, ReleaseAsset, Reporter, Transfer};
 use crate::identity;
+use crate::prefs::{Prefs, UpdateMode};
 
 const PUBLIC_KEY: &[u8; 44] = include_bytes!("../resources/update-key.der");
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
@@ -272,9 +273,20 @@ pub struct Updater {
     pub status: Status,
     pub target: Option<Update>,
     pub transfer: Transfer,
+    pub auto_downloading: bool,
 }
 
 impl Updater {
+    pub fn should_download(&self, prefs: &Prefs) -> bool {
+        prefs.update_mode == UpdateMode::Download
+            && self.status == Status::Available
+            && !self.transfer.phase.busy()
+            && self
+                .target
+                .as_ref()
+                .is_some_and(|target| prefs.paused_update.as_deref() != Some(&target.version))
+    }
+
     pub fn restore() -> Result<Self> {
         let dir = folder();
         let pending = dir.join("pending.json");
@@ -335,6 +347,7 @@ impl Updater {
             status,
             target: Some(update),
             transfer,
+            auto_downloading: false,
         })
     }
 }
@@ -416,6 +429,30 @@ mod tests {
             sums,
         };
         (signed, der)
+    }
+
+    #[test]
+    fn automatic_downloads_require_consent_and_respect_a_per_version_pause() {
+        let (target, _) = signed_release();
+        let mut updater = Updater {
+            status: Status::Available,
+            target: Some(target),
+            ..Default::default()
+        };
+        let mut prefs = Prefs::default();
+        assert!(!updater.should_download(&prefs));
+        prefs.update_mode = UpdateMode::Download;
+        assert!(updater.should_download(&prefs));
+        updater.transfer.phase = Phase::Downloading;
+        assert!(!updater.should_download(&prefs));
+        updater.transfer.phase = Phase::Paused;
+        assert!(updater.should_download(&prefs));
+        prefs.paused_update = Some("1.2.3".into());
+        assert!(!updater.should_download(&prefs));
+        prefs.paused_update = Some("1.2.2".into());
+        assert!(updater.should_download(&prefs));
+        updater.status = Status::Ready;
+        assert!(!updater.should_download(&prefs));
     }
 
     #[test]

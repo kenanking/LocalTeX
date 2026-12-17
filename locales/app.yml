@@ -907,6 +907,21 @@ update.title:
 update.intro:
   en: "You decide when to install the download."
   zh-CN: "下载完成后，由你决定何时安装。"
+update.auto_check:
+  en: "Automatically check for updates"
+  zh-CN: "自动检查更新"
+update.auto_check_hint:
+  en: "Check GitHub at startup and every 6 hours."
+  zh-CN: "启动后检查 GitHub，之后每 6 小时检查一次。"
+update.auto_download:
+  en: "Download updates in the background"
+  zh-CN: "后台自动下载更新"
+update.auto_download_hint:
+  en: "Download the app only. You choose when to install."
+  zh-CN: "仅下载应用更新，不含模型。安装时间由你决定。"
+update.footer_available:
+  en: "Update available"
+  zh-CN: "有新版本"
 update.check:
   en: "Check for updates"
   zh-CN: "检查更新"

@@ -1,8 +1,14 @@
+use std::time::Duration;
+
 use gpui::{AppContext, Context, DedicatedExecutor};
 
 use super::{AppState, PersistenceState};
 use crate::download::{Phase, Problem, Transfer};
+use crate::prefs::UpdateMode;
 use crate::update::{self, Package, Status, Updater, check_error};
+
+const FIRST_CHECK_DELAY: Duration = Duration::from_secs(1);
+const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
 impl AppState {
     pub fn restore_update(&self, cx: &mut Context<Self>) {
@@ -21,6 +27,21 @@ impl AppState {
                     Err(err) => eprintln!("localtex: restore update: {err:#}"),
                 }
             });
+            let mut delay = FIRST_CHECK_DELAY;
+            loop {
+                cx.background_executor().timer(delay).await;
+                if this
+                    .update(cx, |this, cx| {
+                        if this.prefs.update_mode != UpdateMode::Manual {
+                            this.check_for_updates(true, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                delay = CHECK_INTERVAL;
+            }
         })
         .detach();
     }
@@ -35,21 +56,61 @@ impl AppState {
         }
     }
 
-    pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+    pub fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
+        if self.is_shutting_down() || mode == self.prefs.update_mode {
+            return;
+        }
+        self.update_prefs(cx, |prefs| prefs.update_mode = mode);
+        if mode == UpdateMode::Manual && self.updater.status != Status::Checking {
+            self.update_check = None;
+        }
+        if mode != UpdateMode::Download && self.updater.auto_downloading {
+            self.updater.transfer.pause();
+        } else if self.updater.should_download(&self.prefs) {
+            self.download_update(true, cx);
+        } else if mode != UpdateMode::Manual {
+            self.check_for_updates(true, cx);
+        }
+    }
+
+    pub fn check_for_updates(&mut self, automatic: bool, cx: &mut Context<Self>) {
         if self.is_shutting_down()
             || self.updater.transfer.phase.busy()
+            || (automatic && self.update_check.is_some())
             || matches!(self.updater.status, Status::Checking | Status::Installing)
         {
             return;
         }
         let previous = self.updater.status;
-        self.updater.status = Status::Checking;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async { update::check() }).await;
+        if !automatic {
+            self.updater.status = Status::Checking;
+            cx.notify();
+        }
+        let worker = DedicatedExecutor::new(&cx.background_executor().scheduler_executor());
+        self.update_check = Some(cx.spawn(async move |this, cx| {
+            let result = worker.spawn(async { update::check() }).await;
             let _ = this.update(cx, |this, cx| {
+                this.update_check = None;
                 match result {
-                    Ok(updater) => this.updater = updater,
+                    Ok(updater) => {
+                        if automatic
+                            && ((previous == Status::Updated && updater.status == Status::Current)
+                                || (previous == Status::InstallFailed
+                                    && updater.status == Status::Ready
+                                    && this.updater.target.as_ref().map(|t| &t.version)
+                                        == updater.target.as_ref().map(|t| &t.version)))
+                        {
+                            return;
+                        }
+                        this.updater = updater;
+                        if this.updater.should_download(&this.prefs) {
+                            this.download_update(true, cx);
+                        }
+                    }
+                    Err(err) if automatic => {
+                        eprintln!("localtex: background update check: {err:#}");
+                        return;
+                    }
                     Err(err) if this.updater.target.is_some() => {
                         this.updater.status = previous;
                         this.flash_error(
@@ -63,22 +124,28 @@ impl AppState {
                 };
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
-    pub fn download_update(&mut self, cx: &mut Context<Self>) {
+    pub fn download_update(&mut self, automatic: bool, cx: &mut Context<Self>) {
         if self.is_shutting_down() || self.updater.status != Status::Available {
             return;
         }
-        let transfer = &mut self.updater.transfer;
-        if transfer.phase.busy() {
-            transfer.pause();
-            cx.notify();
+        let target = self.updater.target.clone().unwrap();
+        if self.updater.transfer.phase.busy() {
+            if !automatic && self.updater.transfer.phase == Phase::Downloading {
+                self.updater.transfer.pause();
+                self.update_prefs(cx, |prefs| prefs.paused_update = Some(target.version));
+            }
             return;
         }
-        let target = self.updater.target.clone().unwrap();
-        let (progress, events) = transfer.start();
+        // A slower background check must not replace an active transfer.
+        self.update_check = None;
+        if self.prefs.paused_update.is_some() {
+            self.update_prefs(cx, |prefs| prefs.paused_update = None);
+        }
+        self.updater.auto_downloading = automatic;
+        let (progress, events) = self.updater.transfer.start();
         let worker = DedicatedExecutor::new(&cx.background_executor().scheduler_executor());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -97,6 +164,7 @@ impl AppState {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 let updater = &mut this.updater;
+                updater.auto_downloading = false;
                 match result {
                     Ok(true) => {
                         updater.status = Status::Ready;
@@ -144,6 +212,7 @@ impl AppState {
             return;
         }
         let target = self.updater.target.clone().unwrap();
+        self.update_check = None;
         self.updater.status = Status::Installing;
         cx.notify();
         if target.package == Package::Setup {

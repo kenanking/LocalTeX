@@ -414,6 +414,9 @@ impl MainWindow {
             Status::CheckFailed(_) if about => Some((StatusKind::Error, t("update.failed"))),
             Status::Checking if about => Some((StatusKind::Busy, t("update.checking"))),
             Status::Installing if about => Some((StatusKind::Busy, t("transfer.verifying"))),
+            Status::Available if updater.transfer.phase == Phase::Idle => {
+                Some((StatusKind::Ready, t("update.footer_available")))
+            }
             Status::Available if updater.transfer.phase != Phase::Idle => {
                 let phase = updater.transfer.phase;
                 let mut label = format!(

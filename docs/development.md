@@ -101,7 +101,7 @@ For an older portable installation, keep its `models/` or `share/localtex/models
 
 ### Application updates
 
-**Settings → About** checks the latest stable GitHub release on request. LocalTeX selects the installer for a registered Windows installation, the DEB for a dpkg installation, or a portable archive elsewhere. The `updates/` directory under the app data directory holds pending downloads. Startup checks this cache locally. A new process confirms the version after installation.
+**Settings → About** checks the latest stable GitHub release. The default is a background check one second after restoring local state and every six hours thereafter. Manual mode disables scheduled requests. Background downloads are opt-in, respect a user pause across restarts, and never install without confirmation. LocalTeX selects the installer for a registered Windows installation, the DEB for a dpkg installation, or a portable archive elsewhere. The `updates/` directory under the app data directory holds pending downloads. A new process confirms the version after installation.
 
 The publish job signs the exact bytes of `SHA256SUMS` with the Ed25519 private key in the Actions secret `LOCALTEX_UPDATE_SIGNING_KEY` (PKCS#8 PEM). It verifies the detached signature against [the public key](../resources/update-key.der) before publishing `SHA256SUMS.sig`. Keep the private key out of the repository and use the same key across releases. Changing the embedded key breaks the update path for installed clients that trust the previous key.
 

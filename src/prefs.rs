@@ -130,6 +130,15 @@ pub enum WindowCloseAction {
     Quit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateMode {
+    Manual,
+    #[default]
+    Check,
+    Download,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Prefs {
     #[serde(default = "default_true")]
@@ -144,6 +153,10 @@ pub struct Prefs {
     pub close_action: WindowCloseAction,
     #[serde(default)]
     pub launch_at_startup: bool,
+    #[serde(default)]
+    pub update_mode: UpdateMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_update: Option<String>,
     #[serde(default)]
     pub inline_delim: InlineDelim,
     #[serde(default)]
@@ -189,6 +202,8 @@ impl Default for Prefs {
             hide_on_capture: true,
             close_action: WindowCloseAction::Minimize,
             launch_at_startup: false,
+            update_mode: UpdateMode::default(),
+            paused_update: None,
             inline_delim: InlineDelim::Dollar,
             block_delim: BlockDelim::Dollars,
             sidebar_width: default_sidebar_width(),
@@ -367,6 +382,21 @@ fn prefs_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_preferences_check_by_default_and_preserve_manual_choices() {
+        let mut prefs: Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.update_mode, UpdateMode::Check);
+        assert_eq!(prefs.update_mode, Prefs::default().update_mode);
+        for mode in [UpdateMode::Download, UpdateMode::Manual] {
+            prefs.update_mode = mode;
+            prefs.paused_update = Some("1.2.3".into());
+            let saved = serde_json::to_vec(&prefs).unwrap();
+            let restored: Prefs = serde_json::from_slice(&saved).unwrap();
+            assert_eq!(restored.update_mode, mode);
+            assert_eq!(restored.paused_update.as_deref(), Some("1.2.3"));
+        }
+    }
 
     #[test]
     #[ignore = "requires a new absolute LOCALTEX_TEST_ROOT"]

@@ -3,10 +3,13 @@ use gpui::{AnyElement, App, Entity, Window, div, img, prelude::*, px, rgb, svg};
 use super::{SettingsPane, SettingsTab};
 use crate::download::Phase;
 use crate::i18n::t;
+use crate::prefs::UpdateMode;
 use crate::state::AppState;
 use crate::ui::theme;
 use crate::ui::transfers::{bar, link, mb, phase_label, problem_hint, transfer_btn};
-use crate::ui::widgets::{Tooltip, action_btn, ghost_btn, settings_card, settings_group};
+use crate::ui::widgets::{
+    Tooltip, action_btn, ghost_btn, setting_row, settings_card, settings_group, switch,
+};
 use crate::update::{Package, Status, Updater, VERSION, check_error};
 
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
@@ -71,11 +74,56 @@ pub(super) fn page(
         .child(ghost_btn("about-license", "MIT License", true, |_, cx| {
             cx.open_url(&format!("{REPO}/blob/main/LICENSE"));
         }));
-    let card = update_card(settings, state, expanded.unwrap_or(!small), has_ink, cx);
+    let mode = state.read(cx).prefs.update_mode;
+    let compact = window.viewport_size().height < px(480.);
+    let enabled = mode != UpdateMode::Manual;
+    let download = mode == UpdateMode::Download;
+    let preference = |id: &'static str, title: &'static str, hint, checked, next| {
+        let state = state.clone();
+        setting_row(
+            t(title),
+            t(hint),
+            switch(id, t(title), checked, move |_, cx| {
+                state.update(cx, |app, cx| app.set_update_mode(next, cx));
+            }),
+        )
+    };
+    let options = div()
+        .flex()
+        .flex_col()
+        .gap(px(if compact { 8. } else { 18. }))
+        .child(preference(
+            "pref-update-check",
+            "update.auto_check",
+            "update.auto_check_hint",
+            enabled,
+            if enabled {
+                UpdateMode::Manual
+            } else {
+                UpdateMode::Check
+            },
+        ))
+        .when(enabled, |d| {
+            d.child(preference(
+                "pref-update-download",
+                "update.auto_download",
+                "update.auto_download_hint",
+                download,
+                if download {
+                    UpdateMode::Check
+                } else {
+                    UpdateMode::Download
+                },
+            ))
+        });
+    let rows = vec![
+        update_card(settings, state, expanded.unwrap_or(!small), has_ink, cx),
+        options.into_any_element(),
+    ];
     div()
         .flex()
         .flex_col()
-        .gap_4()
+        .gap(px(if compact { 8. } else { 16. }))
         .w_full()
         .min_w_0()
         .when(!small, |d| d.pt_2())
@@ -85,7 +133,7 @@ pub(super) fn page(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(settings_card(vec![card]))
+                .child(settings_card(rows))
                 .child(
                     div()
                         .flex()
@@ -289,7 +337,7 @@ fn update_card(
             &updater.transfer,
             t("update.download"),
             true,
-            move |_, cx| action.update(cx, |app, cx| app.download_update(cx)),
+            move |_, cx| action.update(cx, |app, cx| app.download_update(false, cx)),
         )),
         Status::Ready | Status::InstallFailed => {
             let label = match updater.target.as_ref().unwrap().package {
@@ -339,7 +387,7 @@ fn update_card(
                 None,
                 matches!(status, Status::Idle | Status::CheckFailed(_)),
                 status != Status::Checking,
-                move |_, cx| action.update(cx, |app, cx| app.check_for_updates(cx)),
+                move |_, cx| action.update(cx, |app, cx| app.check_for_updates(false, cx)),
             );
             button.element = button
                 .element
@@ -414,7 +462,7 @@ fn update_card(
                     ))
                     .when(!updater.transfer.phase.busy(), |d| {
                         d.child(link("app-recheck", t("update.recheck"), move |_, cx| {
-                            state.update(cx, |app, cx| app.check_for_updates(cx));
+                            state.update(cx, |app, cx| app.check_for_updates(false, cx));
                         }))
                     }),
             );
