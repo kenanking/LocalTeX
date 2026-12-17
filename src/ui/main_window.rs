@@ -125,7 +125,7 @@ impl MainWindow {
         })
         .detach();
         #[cfg(target_os = "linux")]
-        window.set_client_inset(px(0.));
+        window.set_client_inset(gpui::px(0.));
         let state_for_close = state.clone();
         window.on_window_should_close(cx, move |window, cx| {
             let action = state_for_close.read(cx).prefs.close_action;
