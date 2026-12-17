@@ -276,11 +276,11 @@ fn pack_present(dir: &Path, files: &[&str]) -> bool {
     files.iter().all(|name| dir.join(name).is_file())
 }
 
-fn ensure_ort() {
-    static ONCE: OnceLock<()> = OnceLock::new();
-    ONCE.get_or_init(|| {
-        ort::init().with_name("localtex").commit();
-    });
+fn ort_environment() -> Result<&'static ort::environment::Environment> {
+    static ENV: OnceLock<ort::Result<ort::environment::Environment>> = OnceLock::new();
+    ENV.get_or_init(|| ort::init().with_name("localtex").build())
+        .as_ref()
+        .map_err(|err| anyhow!("initialize ONNX Runtime: {err}"))
 }
 
 pub(crate) fn build_session(
@@ -289,11 +289,10 @@ pub(crate) fn build_session(
     spinning: bool,
     memory_pattern: bool,
 ) -> Result<Session> {
-    ensure_ort();
     fn e<E: std::fmt::Display>(err: E) -> anyhow::Error {
         anyhow!("{}", err)
     }
-    Session::builder()?
+    Session::builder(ort_environment()?)?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(e)?
         .with_intra_threads(intra)

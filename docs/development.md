@@ -15,6 +15,8 @@ git clone https://github.com/kenanking/LocalTeX.git
 cd LocalTeX
 ```
 
+The Rust binding is pinned to `ort` rc.15. The build script links ONNX Runtime 1.28.0 for the screenshot and handwriting models. It reuses the rc.13 native library cache under `ort.pyke.io/dfbin` in the user cache directory. A first build without that cache downloads the target archive from cdn.pyke.io and checks its SHA-256 before extracting it.
+
 ### Windows
 
 Install the MSVC Rust toolchain and Visual Studio Build Tools with the C++ desktop workload and Windows SDK. The GPUI build needs the SDK shader compiler (`fxc.exe`); if it is not discovered, set `GPUI_FXC_PATH` to its full path. The [Windows CI setup](../.github/workflows/check.yml) shows the lookup.

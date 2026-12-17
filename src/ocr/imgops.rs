@@ -127,7 +127,7 @@ pub fn crop(img: &RgbImg, x1: f32, y1: f32, x2: f32, y2: f32) -> Option<RgbImg> 
 }
 
 /// Paste src onto dst at (x, y); both must fit.
-fn paste(dst: &mut RgbImg, src: &RgbImg, x: u32, y: u32) {
+pub(super) fn paste(dst: &mut RgbImg, src: &RgbImg, x: u32, y: u32) {
     for row in 0..src.h {
         let so = (row * src.w * 3) as usize;
         let doff = (((y + row) * dst.w + x) * 3) as usize;

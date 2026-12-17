@@ -20,8 +20,9 @@ uuid = { version = "1", features = ["v4"] }
 serde = { version = "1", features = ["derive"] }
 rfd = "0.17"
 xcap = "0.9"
-# rc.13 is required for MatMulNBits + the GQA UniRec decoder.
-ort = { version = "=2.0.0-rc.13", default-features = false, features = ["download-binaries", "std", "tls-rustls"] }
+# build.rs pins the native library independently of the Rust API.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std"] }
+ort-sys = { version = "=2.0.0-rc.15", default-features = false, features = ["disable-linking"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 fast_image_resize = "5"
 regex = "1"
@@ -47,6 +48,12 @@ flate2 = "1"
 tar = { version = "0.4", default-features = false }
 
 [build-dependencies]
+dirs = "6"
+lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "optimization"] }
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+ureq = { version = "3.4", default-features = false, features = ["rustls"] }
 # Host-gated by CARGO_CFG_TARGET_OS in build.rs; no-op on Linux/macOS.
 embed-resource = "3"
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }

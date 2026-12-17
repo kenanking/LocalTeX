@@ -856,3 +856,32 @@ pub(super) fn base_label(label: &str) -> &str {
     }
     label
 }
+
+pub(super) fn starts_with_relation(right: &str) -> bool {
+    let rhs = right.trim_start();
+    if let Some(cmd) = rhs.strip_prefix('\\') {
+        let op = cmd
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .next()
+            .unwrap_or("");
+        return matches!(
+            op,
+            "sim"
+                | "approx"
+                | "in"
+                | "notin"
+                | "le"
+                | "ge"
+                | "leq"
+                | "geq"
+                | "equiv"
+                | "ne"
+                | "neq"
+                | "simeq"
+                | "propto"
+                | "ll"
+                | "gg"
+        );
+    }
+    rhs.starts_with(['=', '<', '>', '≈', '∼', '≤', '≥', '∈', '≠'])
+}

@@ -8,11 +8,73 @@ mod icon_mark;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/icon_mark.rs");
+    link_onnxruntime().expect("link ONNX Runtime 1.28.0");
     embed_git_commit();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     embed_windows_icon();
+}
+
+fn link_onnxruntime() -> Result<(), Box<dyn std::error::Error>> {
+    use sha2::{Digest, Sha256};
+
+    // Reuse the 1.28.0 archives and cache keys from ort-sys rc.13. The rc.15
+    // downloader selects 1.31.0, which changes UniRec's greedy predictions.
+    let target = std::env::var("TARGET")?;
+    let hash = match target.as_str() {
+        "x86_64-pc-windows-msvc" => {
+            "f7c654b3729cb9e5ad2a36a0c38e5b48e63bf4eed22968931aed33a0ad0b527d"
+        }
+        "aarch64-pc-windows-msvc" => {
+            "56df72970baeea08295db33f15f985cd74f4d4cd00e0099c44aba1504c5d140e"
+        }
+        "x86_64-unknown-linux-gnu" => {
+            "e454f710f8a49f53aa5b4ff51e3454ae1835777e431c6c35c5255ce6f205fd68"
+        }
+        "aarch64-unknown-linux-gnu" => {
+            "06a050ab9137ccb32421d0cb49e9ccf72d9e18ab0aeb8f8d038d1b5cc844b35a"
+        }
+        _ => return Err(format!("no pinned ONNX Runtime archive for {target}").into()),
+    };
+    let windows = target.ends_with("windows-msvc");
+    let cache = dirs::cache_dir()
+        .ok_or("missing user cache directory")?
+        .join("ort.pyke.io/dfbin")
+        .join(&target);
+    let dir = cache.join(hash);
+    if !dir.is_dir() {
+        let suffix = if windows { "+directml" } else { "" };
+        let url = format!("https://cdn.pyke.io/0/pyke:ort-rs/ms@1.28.0/{target}{suffix}.tar.lzma2");
+        let data = ureq::get(&url)
+            .call()?
+            .body_mut()
+            .with_config()
+            .limit(256 * 1024 * 1024)
+            .read_to_vec()?;
+        let actual = Sha256::digest(&data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        if actual != hash {
+            return Err(format!("checksum mismatch for {url}").into());
+        }
+        std::fs::create_dir_all(&cache)?;
+        let tmp = tempfile::tempdir_in(&cache)?;
+        let decoder = lzma_rust2::Lzma2Reader::new(&data[..], 1 << 26, None);
+        tar::Archive::new(decoder).unpack(tmp.path())?;
+        std::fs::rename(tmp.path(), &dir)?;
+    }
+    println!("cargo:rustc-link-search=native={}", dir.display());
+    println!("cargo:rustc-link-lib=static=onnxruntime");
+    if windows {
+        for lib in ["dxguid", "DXCORE", "DXGI", "D3D12", "DirectML"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    } else {
+        println!("cargo:rustc-link-lib=stdc++");
+    }
+    Ok(())
 }
 
 fn embed_git_commit() {

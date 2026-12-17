@@ -1,7 +1,11 @@
 //! UniRec-0.1B encoder/decoder inference: image processor, tokenizer,
-//! encoder run, and greedy autoregressive decode with KV cache fed by
+//! encoder run, and bounded candidate search with KV cache fed by
 //! reference (zero per-token copies of cross/past tensors).
 
+mod inline;
+mod operator;
+
+use operator::Proposal;
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -26,6 +30,7 @@ const MAX_LEN: usize = 2048;
 pub struct Tokenizer {
     /// None = id absent from the mapping (decodes as `<unk_{id}>`).
     id_to_token: Vec<Option<String>>,
+    name_tokens: Vec<usize>,
 }
 
 impl Tokenizer {
@@ -50,7 +55,21 @@ impl Tokenizer {
             }
             id_to_token[id] = Some(tok);
         }
-        Ok(Self { id_to_token })
+        let name_tokens = id_to_token
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                matches!(
+                    s.as_deref(),
+                    Some(r"\operatorname{" | r"\mathrm{" | r"\text{" | r"\textrm{")
+                )
+                .then_some(i)
+            })
+            .collect();
+        Ok(Self {
+            id_to_token,
+            name_tokens,
+        })
     }
 
     pub fn decode(&self, ids: &[i64]) -> String {
@@ -133,13 +152,31 @@ struct EncodedImage {
     pub cross_v: Vec<DynValue>,
 }
 
+struct Fork<'a> {
+    image: &'a EncodedImage,
+    past: &'a KvCache,
+    pos: usize,
+    limit: usize,
+    calls: usize,
+    seconds: f64,
+}
+
+struct DecodeStep {
+    next: i64,
+    past: KvCache,
+    seconds: f64,
+    probability: f32,
+    alternate: Option<(i64, f32)>,
+    names: Vec<Proposal>,
+}
+
 pub(super) struct RecognizeOut {
     pub text: String,
     pub complete: bool,
     pub encode_s: f64,
     pub decode_s: f64,
     pub decode_steps: usize,
-    /// Sum of top-1 softmax over generated tokens (BOS/EOS excluded).
+    /// Sum of probabilities over selected tokens (BOS/EOS excluded).
     pub p_sum: f32,
     pub p_n: usize,
 }
@@ -315,14 +352,13 @@ impl UniRec {
         Ok((enc, t0.elapsed().as_secs_f64()))
     }
 
-    /// One greedy decode step. Returns (next_token, new_past, step_time_s, p_top1).
     fn decode_step(
         &mut self,
         token: i64,
         past_len: usize,
         enc: &EncodedImage,
         past: &[(DynValue, DynValue)],
-    ) -> Result<(i64, KvCache, f64, f32)> {
+    ) -> Result<DecodeStep> {
         let input_ids = Tensor::from_array((vec![1i64, 1], vec![token]))?;
         let position_ids = Tensor::from_array((vec![1i64, 1], vec![PAD + 1 + past_len as i64]))?;
 
@@ -354,10 +390,39 @@ impl UniRec {
         let mut outputs = self.decoder.run(inputs)?;
         let step_s = t0.elapsed().as_secs_f64();
 
-        let (next, p_top1) = {
+        let (next, p_top1, alternate, choices) = {
             let (_shape, logits) = outputs["logits"].try_extract_tensor::<f32>()?;
             let (idx, p) = softmax_top1(logits);
-            (idx as i64, p)
+            let token = self
+                .tokenizer
+                .id_to_token
+                .get(idx)
+                .and_then(Option::as_deref);
+            let alternate = if token == Some(r"\)") {
+                let mut second = if idx == 0 { 1 } else { 0 };
+                for (i, &v) in logits.iter().enumerate() {
+                    if i != idx && v > logits[second] {
+                        second = i;
+                    }
+                }
+                Some((second as i64, p * (logits[second] - logits[idx]).exp()))
+            } else {
+                None
+            };
+            let mut choices = Vec::new();
+            if p < 0.92 && token.is_some_and(operator::unary) {
+                for &j in &self.tokenizer.name_tokens {
+                    let probability = p * (logits[j] - logits[idx]).exp();
+                    if probability >= 0.001 {
+                        choices.push(Proposal {
+                            id: j as i64,
+                            probability,
+                        });
+                    }
+                }
+                choices.sort_by(|a, b| b.probability.total_cmp(&a.probability));
+            }
+            (idx as i64, p, alternate, choices)
         };
 
         let mut new_past = Vec::with_capacity(self.num_layers);
@@ -370,11 +435,25 @@ impl UniRec {
                 .ok_or_else(|| anyhow!("missing {}", names.present_value))?;
             new_past.push((pk, pv));
         }
-        Ok((next, new_past, step_s, p_top1))
+        Ok(DecodeStep {
+            next,
+            past: new_past,
+            seconds: step_s,
+            probability: p_top1,
+            alternate,
+            names: choices,
+        })
     }
 
-    /// Full greedy generation for one block image.
-    pub fn recognize(&mut self, img: &RgbImg) -> Result<RecognizeOut> {
+    pub(super) fn recognize(&mut self, img: &RgbImg, inline: bool) -> Result<RecognizeOut> {
+        self.generate(img, inline, MAX_LEN)
+    }
+
+    pub(super) fn short_candidate(&mut self, img: &RgbImg) -> Result<RecognizeOut> {
+        self.generate(img, false, 128)
+    }
+
+    fn generate(&mut self, img: &RgbImg, inline: bool, limit: usize) -> Result<RecognizeOut> {
         let (enc, encode_s) = self.encode(img)?;
 
         let mut past: Vec<(DynValue, DynValue)> = Vec::with_capacity(self.num_layers);
@@ -392,12 +471,64 @@ impl UniRec {
         let mut steps = 0usize;
         let mut p_sum = 0.0f32;
         let mut p_n = 0usize;
-        for step in 0..(MAX_LEN - 1) {
+        let mut branch = None;
+        let mut tried_name = false;
+        while generated.len() < limit {
+            let step = generated.len() - 1;
             let current = *generated.last().unwrap();
-            let (next, new_past, dt, p) = self.decode_step(current, step, &enc, &past)?;
-            past = new_past;
-            decode_s += dt;
+            let prediction = self.decode_step(current, step, &enc, &past)?;
+            let next = prediction.next;
+            let p = prediction.probability;
             steps += 1;
+            decode_s += prediction.seconds;
+            let mut fork = Fork {
+                image: &enc,
+                past: &prediction.past,
+                pos: step,
+                limit,
+                calls: 0,
+                seconds: 0.,
+            };
+            // Limit speculative work to one name and one inline boundary per region.
+            if !tried_name
+                && prediction.names.len() >= 2
+                && step + 40 < limit
+                && prediction.names[0].probability >= p * 0.01
+            {
+                tried_name = true;
+                let picked = self.choose_call(
+                    &mut fork,
+                    Proposal {
+                        id: next,
+                        probability: p,
+                    },
+                    &prediction.names,
+                )?;
+                if let Some(path) = picked {
+                    steps += fork.calls;
+                    decode_s += fork.seconds;
+                    past = path.cache;
+                    p_sum += path.sum;
+                    p_n += path.ids.len();
+                    generated.extend(path.ids);
+                    continue;
+                }
+            }
+            if inline
+                && branch.is_none()
+                && let Some(other) = prediction.alternate
+            {
+                let before = clean_special_tokens(&self.tokenizer.decode(&generated));
+                if let Some(start) = before.rfind(r"\(") {
+                    let left = &before[start..];
+                    if !left.contains(r"\)") && inline::suspicious(&left[2..]) {
+                        branch = Some(self.explore(&mut fork, other, start, left)?);
+                    }
+                }
+            }
+            steps += fork.calls;
+            decode_s += fork.seconds;
+            past = prediction.past;
             generated.push(next);
             if next == EOS {
                 break;
@@ -407,7 +538,12 @@ impl UniRec {
         }
 
         let raw = self.tokenizer.decode(&generated);
-        let text = clean_special_tokens(&raw);
+        let mut text = clean_special_tokens(&raw);
+        if let Some(b) = branch
+            && generated.last() == Some(&EOS)
+        {
+            text = b.apply(&text);
+        }
         Ok(RecognizeOut {
             text,
             complete: generated.last() == Some(&EOS),

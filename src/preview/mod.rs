@@ -172,17 +172,24 @@ pub(crate) fn should_spawn_derived(ready: bool, cache_hit: bool, busy: bool) -> 
 }
 
 fn latex_to_math(latex: &str, display: bool, font: f32) -> Result<Formula, String> {
+    let layout = layout_math(latex, display)?;
+    Ok(Formula::new(&layout, font))
+}
+
+pub(crate) fn layout_math(
+    latex: &str,
+    display: bool,
+) -> Result<Arc<mathglyph::MathLayout>, String> {
     let source = compact_tex(latex.trim());
     if source.is_empty() {
         return Err("empty latex".into());
     }
-    let layout = mathglyph::layout(&source, display)
+    mathglyph::layout(&source, display)
         .or_else(|error| {
             let inner = strip_env(&source, "aligned").ok_or(error)?;
             mathglyph::layout(&inner, display)
         })
-        .map_err(|error| format!("ratex parse: {error}"))?;
-    Ok(Formula::new(&layout, font))
+        .map_err(|error| format!("ratex parse: {error}"))
 }
 
 /// UniRec (and some LaTeX dumps) insert spaces around tokens (`\mathbf { z }`).

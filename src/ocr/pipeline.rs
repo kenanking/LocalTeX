@@ -5,6 +5,9 @@
 //! into `\tag{N}`. A trailing `(n)` in formula OCR is not promoted without
 //! independent layout evidence.
 
+mod continuation;
+mod repair;
+
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -73,9 +76,9 @@ impl Pipeline {
 
     fn recognize_region(&mut self, crop: &RgbImg, kind: RecKind) -> Result<RecognizeOut> {
         if kind == RecKind::Formula {
-            return self.unirec.recognize(&imgops::crop_margin(crop));
+            return self.unirec.recognize(&imgops::crop_margin(crop), false);
         }
-        let mut out = self.unirec.recognize(crop)?;
+        let mut out = self.unirec.recognize(crop, kind == RecKind::Text)?;
         if kind != RecKind::Text
             || !out.complete
             || !looks_like_dropped_english_spaces(crop, &out.text)
@@ -85,7 +88,7 @@ impl Pipeline {
 
         let retry = self
             .unirec
-            .recognize(&imgops::pad_to_unirec_height_128(crop))?;
+            .recognize(&imgops::pad_to_unirec_height_128(crop), false)?;
         let timing = (
             out.encode_s + retry.encode_s,
             out.decode_s + retry.decode_s,
@@ -113,12 +116,18 @@ impl Pipeline {
         let layout_out = layout::detect(&mut self.layout, image, 0.5)?;
         let regions = layout_out.regions;
         let n_layout = regions.len();
+        let try_empty = n_layout == 1
+            && image.w <= 1600
+            && image.h <= 220
+            && matches!(
+                text::base_label(&regions[0].label),
+                "image" | "chart" | "table"
+            )
+            && region_area(regions[0].coord) >= 0.48 * (image.w * image.h) as f32;
         // Pair before the move: number-block index → display_formula index.
         let tag_pairs = pair_formula_numbers(&regions);
 
-        let mut encode_s = 0.0f64;
-        let mut decode_s = 0.0f64;
-        let mut decode_steps = 0usize;
+        let mut timing = Timing::default();
         let mut conf = ConfAcc::default();
         let mut pending: Vec<Option<PendingRec>> = Vec::with_capacity(regions.len());
         let mut fallback_tag = None;
@@ -152,9 +161,7 @@ impl Pipeline {
             retry_whole |= out.complete
                 && kind != RecKind::FormulaNumber
                 && (crop.w < image.w || crop.h < image.h);
-            encode_s += out.encode_s;
-            decode_s += out.decode_s;
-            decode_steps += out.decode_steps;
+            timing.add(&out);
             conf.add(out.p_sum, out.p_n, region.score, region.coord);
             pending.push(Some(PendingRec {
                 base: base.to_string(),
@@ -211,9 +218,7 @@ impl Pipeline {
                 .then(|| imgops::crop_margin(image))
                 .filter(|crop| crop.w <= image.w / 2 && crop.h <= image.h / 2);
             let out = self.recognize_region(crop.as_ref().unwrap_or(image), RecKind::Text)?;
-            encode_s += out.encode_s;
-            decode_s += out.decode_s;
-            decode_steps += out.decode_steps;
+            timing.add(&out);
             let coord = [0.0, 0.0, image.w as f32, image.h as f32];
             conf = ConfAcc::default();
             if out.complete
@@ -225,6 +230,21 @@ impl Pipeline {
             }
         }
 
+        self.join_continuations(&mut blocks, image, &mut timing)?;
+        if blocks.is_empty()
+            && try_empty
+            && let Some((block, confidence)) = self.rescue_empty(image, &mut timing)?
+        {
+            conf = ConfAcc {
+                token_sum: confidence,
+                token_n: 1,
+                ..Default::default()
+            };
+            blocks.push(block);
+        }
+        for block in &mut blocks {
+            repair::repair(block);
+        }
         let elapsed_s = t0.elapsed().as_secs_f32();
         let meta = conf
             .finish()
@@ -240,9 +260,9 @@ impl Pipeline {
             n_layout,
             elapsed_s,
             layout_out.layout_s,
-            encode_s,
-            decode_s,
-            decode_steps,
+            timing.encode_s,
+            timing.decode_s,
+            timing.decode_steps,
             meta.and_then(|m| m.confidence)
                 .map(|c| format!(", conf {c:.2}"))
                 .unwrap_or_default()
@@ -398,6 +418,25 @@ pub(super) fn to_doc_block(base: &str, coord: [f32; 4], text: &str) -> Option<Bl
 
 fn region_area(coord: [f32; 4]) -> f32 {
     layout::bbox_area(&coord).max(1.0)
+}
+
+#[derive(Default)]
+struct Timing {
+    encode_s: f64,
+    decode_s: f64,
+    decode_steps: usize,
+}
+
+impl Timing {
+    fn add(&mut self, out: &RecognizeOut) {
+        self.encode_s += out.encode_s;
+        self.decode_s += out.decode_s;
+        self.decode_steps += out.decode_steps;
+    }
+}
+
+fn valid_math(tex: &str) -> bool {
+    crate::preview::layout_math(tex, true).is_ok()
 }
 
 #[derive(Default)]
