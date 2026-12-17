@@ -10,6 +10,7 @@ use gpui::{
 
 use super::main_window::MainWindow;
 use super::theme;
+use crate::ui::corners::ContinuousCorners;
 
 const SKIP: Duration = Duration::from_millis(400);
 const FADE_IN: Duration = Duration::from_millis(140);
@@ -73,12 +74,12 @@ impl Render for Tooltip {
         let max_width = px(360.).min(window.viewport_size().width - px(16.));
         div()
             .max_w(max_width)
-            .px(px(7.))
-            .py(px(4.))
-            .rounded_md()
+            .px_2()
+            .py_1()
             .border_1()
             .border_color(rgb(theme::BORDER))
             .bg(rgb(theme::BG_RAISED))
+            .continuous(theme::RADIUS_CONTROL)
             .text_xs()
             .whitespace_normal()
             .text_color(rgb(theme::MUTED))
@@ -389,9 +390,9 @@ impl Tooltips {
             anchor.size.height = area.size.height;
         }
         let gap = px(if group == Group::Toolbar || group == Group::Actions {
-            10.
+            12.
         } else {
-            6.
+            8.
         });
         let mut x = anchor.center().x - size.width / 2.;
         let mut y = if above || anchor.bottom() + gap + size.height > viewport.height {

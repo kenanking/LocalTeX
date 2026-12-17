@@ -24,7 +24,7 @@ pub(crate) fn film_content_w(n: usize) -> f32 {
         return FILM_PAD_X * 2.0;
     }
     let n = n as f32;
-    FILM_PAD_X * 2.0 + n * (FILM_THUMB_W + FILM_CELL_PAD) + (n - 1.0) * FILM_GAP
+    FILM_PAD_X * 2.0 + n * film_cell_w() + (n - 1.0) * FILM_GAP
 }
 
 /// Grab-the-strip pan: content follows the pointer 1:1. `offset` is GPUI's
@@ -34,7 +34,7 @@ pub(crate) fn film_pan_offset(start_off: f32, dx: f32, max: f32) -> f32 {
 }
 
 pub(crate) fn film_cell_w() -> f32 {
-    FILM_THUMB_W + FILM_CELL_PAD
+    FILM_THUMB_W + 2.0 * FILM_CELL_PAD
 }
 
 pub(crate) fn film_thumb_left(i: usize) -> f32 {
@@ -117,8 +117,8 @@ mod tests {
     #[test]
     fn film_content_width_counts_ring_padding() {
         assert!((film_content_w(0) - 32.0).abs() < 1e-3);
-        assert!((film_content_w(1) - 124.0).abs() < 1e-3);
-        assert!((film_content_w(2) - 224.0).abs() < 1e-3);
+        assert!((film_content_w(1) - 128.0).abs() < 1e-3);
+        assert!((film_content_w(2) - 232.0).abs() < 1e-3);
     }
 
     #[test]
@@ -132,22 +132,22 @@ mod tests {
 
     #[test]
     fn film_scroll_to_show_is_nearest_edge() {
-        let cell = 92.0;
+        let cell = film_cell_w();
         assert_eq!(film_scroll_to_show(0.0, 400.0, 200.0, 40.0, cell), 0.0);
         assert_eq!(
             film_scroll_to_show(-100.0, 400.0, 200.0, 150.0, cell),
             -100.0
         );
         assert!((film_scroll_to_show(-200.0, 400.0, 200.0, 0.0, cell) - 0.0).abs() < 1e-3);
-        assert!((film_scroll_to_show(0.0, 400.0, 200.0, 300.0, cell) + 192.0).abs() < 1e-3);
-        assert!((film_scroll_to_show(0.0, 400.0, 200.0, 150.0, cell) + 42.0).abs() < 1e-3);
+        assert!((film_scroll_to_show(0.0, 400.0, 200.0, 300.0, cell) + 196.0).abs() < 1e-3);
+        assert!((film_scroll_to_show(0.0, 400.0, 200.0, 150.0, cell) + 46.0).abs() < 1e-3);
         assert!((film_scroll_to_show(-50.0, 400.0, 200.0, 10.0, cell) + 10.0).abs() < 1e-3);
     }
 
     #[test]
     fn film_thumb_left_matches_content_width_gaps() {
         assert!((film_thumb_left(0) - 16.0).abs() < 1e-3);
-        assert!((film_thumb_left(1) - (16.0 + 92.0 + 8.0)).abs() < 1e-3);
+        assert!((film_thumb_left(1) - (16.0 + 96.0 + 8.0)).abs() < 1e-3);
         let n = 2;
         let right = film_thumb_left(n - 1) + film_cell_w() + 16.0;
         assert!((right - film_content_w(n)).abs() < 1e-3);

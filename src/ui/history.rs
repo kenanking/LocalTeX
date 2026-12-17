@@ -22,6 +22,7 @@ use crate::cache::{ROW_HEIGHT_PX, THUMB_VIEWPORT_MULT};
 use crate::doc::ImageSlot;
 use crate::i18n::t;
 use crate::library::DATE_PRESETS;
+use crate::ui::corners::ContinuousCorners;
 
 pub(crate) const SIDEBAR_MIN: f32 = 208.0;
 pub(crate) const SIDEBAR_MAX: f32 = 420.0;
@@ -31,7 +32,7 @@ const SIDEBAR_HYSTERESIS: f32 = 24.0;
 pub(crate) const SIDEBAR_AUTO_EXPAND: f32 = SIDEBAR_AUTO_COLLAPSE + SIDEBAR_HYSTERESIS;
 
 const COLLAPSED_ROW_H: f32 = 48.0;
-const COLLAPSED_THUMB_W: f32 = 40.0;
+const COLLAPSED_THUMB_W: f32 = 36.0;
 const COLLAPSED_THUMB_H: f32 = 28.0;
 
 #[derive(Clone, Copy)]
@@ -223,7 +224,7 @@ impl MainWindow {
             ))));
         }
 
-        let lane = if collapsed { 6. } else { 8. };
+        let lane = if collapsed { 4. } else { 8. };
         let has_rows = !ids.is_empty();
         let rows = if ids.is_empty() {
             div()
@@ -503,12 +504,18 @@ fn history_row(
         .overflow_hidden()
         .flex()
         .items_center()
-        .when(!collapsed, |d| d.gap_2().px(px(7.)))
+        .when(!collapsed, |d| d.gap_2().px_2())
         .when(collapsed, |d| d.justify_center())
-        .rounded_md()
         .cursor_pointer()
         .when(selected, |d| d.bg(theme::accent_soft()))
-        .when(!selected, |d| d.hover(|d| d.bg(theme::row_hover())))
+        .continuous_hover(
+            if collapsed {
+                theme::RADIUS_CONTROL
+            } else {
+                theme::RADIUS_GROUP
+            },
+            (!selected).then(theme::row_hover),
+        )
         .on_a11y_action(gpui::AccessibleAction::Click, {
             let state_ent = state_ent.clone();
             let list_focus = list_focus.clone();
@@ -523,21 +530,21 @@ fn history_row(
             state_ent.update(cx, |s, cx| s.select(id, cx));
         })
         .child(if missing {
-            missing_image_slot(px(thumb_w), px(thumb_h))
+            missing_image_slot(px(thumb_w), px(thumb_h), theme::RADIUS_TAG)
         } else {
             div()
                 .w(px(thumb_w))
                 .h(px(thumb_h))
-                .rounded_sm()
                 .bg(rgb(theme::BG_SUNKEN))
                 .border_1()
                 .border_color(rgb(theme::BORDER))
+                .continuous(theme::RADIUS_TAG)
                 .overflow_hidden()
                 .when_some(thumb, |d, img_data| {
                     d.child(
                         img(img_data)
-                            .w(px(thumb_w))
-                            .h(px(thumb_h))
+                            .size_full()
+                            .rounded(theme::RADIUS_TAG)
                             .object_fit(gpui::ObjectFit::Cover),
                     )
                 })

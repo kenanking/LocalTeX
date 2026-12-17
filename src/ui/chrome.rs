@@ -7,6 +7,7 @@ use gpui::{Bounds, CursorStyle, Decorations, HitboxBehavior, canvas};
 #[cfg(any(test, target_os = "linux"))]
 use gpui::{Pixels, Point, ResizeEdge, Size, Tiling, point};
 
+use super::corners::ContinuousCorners;
 use super::icon_motion::IconButton;
 use super::main_window::{MainWindow, View};
 use super::theme;
@@ -144,7 +145,7 @@ impl MainWindow {
                         img(crate::icon::app_tile_image())
                             .size(px(18.))
                             .mr_2()
-                            .rounded_sm()
+                            .rounded(theme::RADIUS_TAG)
                             .object_fit(ObjectFit::Contain),
                     )
                     .child(crate::identity::APP_NAME),
@@ -192,7 +193,10 @@ impl MainWindow {
                             frame
                                 .svg(IconKind::Close)
                                 .size(px(14.))
-                                .text_color(rgb(theme::TEXT)),
+                                .text_color(rgb(theme::TEXT))
+                                .group_hover("window-close", |s| {
+                                    s.text_color(rgb(theme::ON_ACCENT))
+                                }),
                         )
                     },
                 )
@@ -567,16 +571,15 @@ fn window_control(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .when(close, |button| {
-            button.hover(|button| {
-                button
-                    .bg(rgb(theme::DANGER))
-                    .text_color(rgb(theme::ON_ACCENT))
-            })
-        })
-        .when(!close, |button| {
-            button.hover(|button| button.bg(theme::row_hover()))
-        })
+        .when(close, |button| button.group("window-close"))
+        .continuous_hover(
+            theme::RADIUS_CONTROL,
+            Some(if close {
+                rgb(theme::DANGER)
+            } else {
+                theme::row_hover()
+            }),
+        )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| on_click(window, cx))
         .role(gpui::Role::Button)

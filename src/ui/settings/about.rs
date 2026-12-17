@@ -102,7 +102,7 @@ pub(super) fn page(
     let options = div()
         .flex()
         .flex_col()
-        .gap(px(if compact { 8. } else { 18. }))
+        .gap(px(if compact { 8. } else { 16. }))
         .child(preference(
             "pref-update-check",
             "update.auto_check",

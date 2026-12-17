@@ -12,6 +12,7 @@ use super::super::widgets::{IconKind, missing_image_slot};
 use super::super::window_drag::WindowDrag;
 use super::chrome::{orig_action_capsule, orig_hud_disc};
 use crate::i18n::t;
+use crate::ui::corners::ContinuousCorners;
 
 pub const STRIP_MIN: f32 = 64.0;
 pub const STRIP_DEFAULT: f32 = 96.0;
@@ -70,7 +71,7 @@ impl MainWindow {
         let split_on =
             self.orig_strip.split_hover || self.window_drag.as_ref().is_some_and(|d| d.is_strip());
         let card = if missing {
-            missing_image_slot(px(720.), px(strip_h))
+            missing_image_slot(px(720.), px(strip_h), theme::RADIUS_PANEL)
                 .id("orig-thumb")
                 .size_full()
                 .when(split_on, |d| {
@@ -81,7 +82,7 @@ impl MainWindow {
                             .right(px(8.))
                             .bottom_0()
                             .h(px(2.))
-                            .rounded(px(2.))
+                            .rounded_full()
                             .bg(rgb(theme::ACCENT)),
                     )
                 })
@@ -97,7 +98,6 @@ impl MainWindow {
                 .id("orig-thumb")
                 .size_full()
                 .overflow_hidden()
-                .rounded_md()
                 .bg(rgb(theme::BG_SUNKEN))
                 .border_1()
                 .border_color(rgb(if keyboard_focus {
@@ -162,7 +162,7 @@ impl MainWindow {
                                         .h(px(28.))
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.))
+                                        .gap_2()
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation()
                                         })
@@ -198,11 +198,12 @@ impl MainWindow {
                             .right(px(8.))
                             .bottom_0()
                             .h(px(2.))
-                            .rounded(px(2.))
+                            .rounded_full()
                             .bg(rgb(theme::ACCENT)),
                     )
                 })
                 .child(self.orig_strip_handle(strip_h, max_h, cx))
+                .continuous_frame(theme::RADIUS_PANEL)
                 .into_any()
         };
 

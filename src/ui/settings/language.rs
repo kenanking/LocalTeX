@@ -6,7 +6,7 @@ use gpui::{
 use super::{SettingsPane, patch_ui_lang};
 use crate::i18n::{UiLang, t};
 use crate::state::AppState;
-use crate::ui::{theme, widgets::IconKind};
+use crate::ui::{corners::ContinuousCorners, theme, widgets::IconKind};
 
 impl SettingsPane {
     fn step_language(&mut self, selected: UiLang, backwards: bool, cx: &mut Context<Self>) {
@@ -68,7 +68,6 @@ impl SettingsPane {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .rounded_md()
                     .border_1()
                     .border_color(rgb(if focused || open {
                         theme::ACCENT
@@ -76,6 +75,7 @@ impl SettingsPane {
                         theme::BORDER
                     }))
                     .bg(rgb(theme::BG_RAISED))
+                    .continuous(theme::RADIUS_CONTROL)
                     .text_sm()
                     .text_color(rgb(theme::TEXT))
                     .cursor_pointer()
@@ -145,10 +145,10 @@ impl SettingsPane {
                                     .aria_label(t("settings.language"))
                                     .w(px(180.))
                                     .p_1()
-                                    .rounded_md()
                                     .border_1()
                                     .border_color(rgb(theme::BORDER))
                                     .bg(rgb(theme::BG_RAISED))
+                                    .continuous(theme::RADIUS_CONTROL)
                                     .occlude()
                                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                                         this.language_open = false;
@@ -166,13 +166,15 @@ impl SettingsPane {
                                                 .flex()
                                                 .items_center()
                                                 .justify_between()
-                                                .rounded_sm()
                                                 .text_sm()
                                                 .text_color(rgb(theme::TEXT))
                                                 .when(index == self.language_index, |d| {
                                                     d.bg(rgb(theme::ACCENT_SOFT_FILL))
                                                 })
-                                                .hover(|s| s.bg(rgb(theme::BG_SUNKEN)))
+                                                .continuous_hover(
+                                                    theme::RADIUS_TAG,
+                                                    Some(rgb(theme::BG_SUNKEN)),
+                                                )
                                                 .cursor_pointer()
                                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                     cx.stop_propagation()

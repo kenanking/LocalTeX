@@ -9,6 +9,7 @@ use gpui::{
 use super::theme;
 use crate::i18n::t;
 use crate::state::{IntakeBatch, IntakeCounts, IntakeWork};
+use crate::ui::corners::ContinuousCorners;
 
 use super::intake_paper::{IntakePaperSpec, intake_paper_spec};
 
@@ -422,9 +423,10 @@ pub(crate) fn render_intake_overlay(
         .max_h(px(PLATEN_H))
         .relative()
         .overflow_hidden()
-        .rounded_md()
+        .bg(rgb(theme::PAPER))
         .border_1()
         .border_color(if reject { rgb(0xf0b4b4) } else { rgb(0xd7d3c8) })
+        .continuous(theme::RADIUS_CARD)
         .shadow_sm()
         .child(
             canvas(
@@ -540,7 +542,7 @@ fn render_slot(slot: &IntakeSlot, center_offset: f32) -> AnyElement {
                     } else {
                         delta
                     };
-                    this.p(px(exit * 5.)).opacity(1.0 - exit)
+                    this.p(px(exit * 4.)).opacity(1.0 - exit)
                 },
             )
             .into_any_element()
@@ -874,7 +876,6 @@ fn count_line(counts: IntakeCounts) -> String {
 }
 
 fn paint_platen_dots(bounds: Bounds<Pixels>, window: &mut gpui::Window) {
-    window.paint_quad(fill(bounds, rgb(theme::PAPER)));
     let ox: f32 = bounds.origin.x.into();
     let oy: f32 = bounds.origin.y.into();
     let right: f32 = ox + f32::from(bounds.size.width);

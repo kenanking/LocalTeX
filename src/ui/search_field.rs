@@ -10,6 +10,7 @@ use gpui::{
 
 use super::text_buffer::TextBuffer;
 use super::theme;
+use crate::ui::corners::ContinuousCorners;
 
 actions!(
     search_field,
@@ -510,10 +511,10 @@ impl Render for SearchField {
             .w_full()
             .min_w_0()
             .px_2()
-            .rounded_md()
             .bg(rgb(theme::BG_SUNKEN))
             .border_1()
             .border_color(rgb(theme::BORDER))
+            .continuous(theme::RADIUS_CONTROL)
             .text_xs()
             .text_color(rgb(theme::TEXT))
             .child(

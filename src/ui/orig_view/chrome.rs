@@ -11,7 +11,7 @@ use crate::i18n::t;
 pub(crate) fn hud_pill() -> gpui::Div {
     div()
         .h(px(26.))
-        .px(px(10.))
+        .px_2()
         .rounded_full()
         .flex()
         .items_center()
@@ -146,7 +146,7 @@ pub(crate) fn source_hud_bar() -> gpui::Div {
 }
 
 pub(crate) fn source_hud_sep() -> gpui::Div {
-    div().w(px(1.)).h(px(10.)).mx(px(2.)).bg(rgb(theme::BORDER))
+    div().w(px(1.)).h(px(10.)).mx_1().bg(rgb(theme::BORDER))
 }
 
 pub(crate) fn orig_action_capsule(
@@ -165,8 +165,8 @@ pub(crate) fn orig_action_capsule(
     div()
         .id(SharedString::from(format!("{id_prefix}-capsule")))
         .h(px(28.))
-        .w(px(86.))
-        .px(px(3.))
+        .w(px(90.))
+        .px_1()
         .rounded_full()
         .flex()
         .items_center()

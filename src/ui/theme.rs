@@ -1,4 +1,11 @@
-use gpui::{BoxShadow, Rgba, StyleRefinement, Styled, px, rgb, rgba};
+use gpui::{BoxShadow, Pixels, Rgba, StyleRefinement, Styled, px, rgb, rgba};
+
+pub const RADIUS_TAG: Pixels = px(4.);
+pub const RADIUS_CONTROL: Pixels = px(8.);
+pub const RADIUS_GROUP: Pixels = px(12.);
+pub const RADIUS_PANEL: Pixels = px(16.);
+pub const RADIUS_CARD: Pixels = px(20.);
+pub const RADIUS_BOARD: Pixels = px(24.);
 
 pub const BG: u32 = 0xf6f5f6;
 pub const BG_RAISED: u32 = 0xffffff;

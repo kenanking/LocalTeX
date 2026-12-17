@@ -1,4 +1,5 @@
 mod chrome;
+mod corners;
 mod detail;
 mod draw;
 mod history;

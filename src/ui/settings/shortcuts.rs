@@ -7,6 +7,7 @@ use crate::i18n::t;
 use crate::keymap::{self, Group, ShortcutId};
 use crate::prefs::Prefs;
 use crate::state::AppState;
+use crate::ui::corners::ContinuousCorners;
 
 pub(crate) fn intercept_recording(
     settings: Entity<SettingsPane>,
@@ -159,12 +160,12 @@ fn shortcut_row(
         .gap(px(4.))
         .px_2()
         .h(px(28.))
-        .rounded_md()
         .when(listening, |d| {
             d.border_1()
                 .border_color(rgb(theme::ACCENT))
                 .bg(theme::accent_soft())
-        });
+        })
+        .continuous(theme::RADIUS_CONTROL);
     if listening {
         keys = keys
             .child(

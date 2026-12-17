@@ -9,6 +9,7 @@ use super::tooltip::{Group, Tip, Tooltip};
 use crate::doc::OcrMeta;
 use crate::export::CopyKind;
 use crate::i18n::t;
+use crate::ui::corners::ContinuousCorners;
 
 // Reuse the Div's hitbox for tips and expose disabled state through AccessKit.
 pub(super) struct Control {
@@ -256,7 +257,6 @@ pub fn icon_btn_sized(
         .focus_visible(theme::focus_ring)
         .when(!enabled, |d| d.aria_description("Unavailable"))
         .size(size.hit)
-        .rounded_md()
         .flex()
         .items_center()
         .justify_center()
@@ -264,9 +264,10 @@ pub fn icon_btn_sized(
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.38))
         .when(active, |d| d.bg(theme::accent_soft()))
-        .when(enabled && !active, |d| {
-            d.hover(|d| d.bg(theme::row_hover()))
-        })
+        .continuous_hover(
+            theme::RADIUS_CONTROL,
+            (enabled && !active).then(theme::row_hover),
+        )
         .when(enabled, |d| {
             d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| on_click(window, cx))
@@ -340,9 +341,9 @@ pub fn switch(
         .focusable()
         .tab_stop(true)
         .focus_visible(theme::focus_ring)
-        .w(px(34.))
-        .h(px(20.))
-        .p(px(2.))
+        .w(px(36.))
+        .h(px(24.))
+        .p_1()
         .rounded_full()
         .flex()
         .flex_shrink_0()
@@ -394,7 +395,6 @@ pub(super) fn action_btn(
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
         .text_sm()
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.45))
@@ -407,6 +407,7 @@ pub(super) fn action_btn(
                 .border_1()
                 .border_color(rgb(theme::BORDER))
         })
+        .continuous(theme::RADIUS_CONTROL)
         .when(enabled, |d| d.hover(|d| d.opacity(0.88)))
         .when(enabled, |d| {
             d.on_click(move |_, window, cx| on_click(window, cx))
@@ -445,12 +446,10 @@ pub fn ghost_btn(
         .h(px(24.))
         .flex()
         .items_center()
-        .rounded_sm()
         .text_xs()
         .text_color(rgb(theme::MUTED))
-        .when(enabled, |d| {
-            d.cursor_pointer().hover(|d| d.bg(theme::row_hover()))
-        })
+        .when(enabled, |d| d.cursor_pointer())
+        .continuous_hover(theme::RADIUS_CONTROL, enabled.then(theme::row_hover))
         .when(!enabled, |d| d.opacity(0.45))
         .when(enabled, |d| {
             d.on_click(move |_, window, cx| on_click(window, cx))
@@ -469,10 +468,10 @@ pub fn kbd_chip(label: impl Into<SharedString>) -> impl IntoElement {
         .h(px(22.))
         .flex()
         .items_center()
-        .rounded_sm()
         .bg(rgb(theme::BG_SUNKEN))
         .border_1()
         .border_color(rgb(theme::BORDER))
+        .continuous(theme::RADIUS_TAG)
         .text_xs()
         .font_family("monospace")
         .text_color(rgb(theme::MUTED))
@@ -485,24 +484,24 @@ pub fn segmented(items: impl IntoIterator<Item = AnyElement>) -> impl IntoElemen
         .w_full()
         .min_w_0()
         .p_1()
-        .rounded_md()
         .bg(rgb(theme::BG_SUNKEN))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::BORDER))
+        .continuous(theme::RADIUS_CONTROL);
     for item in items {
         row = row.child(item);
     }
     row
 }
 
-pub fn missing_image_slot(width: Pixels, height: Pixels) -> gpui::Div {
+pub fn missing_image_slot(width: Pixels, height: Pixels, radius: Pixels) -> gpui::Div {
     div()
         .w(width)
         .h(height)
-        .rounded_sm()
         .bg(rgb(theme::BG_SUNKEN))
         .border_1()
         .border_color(rgb(theme::BORDER))
+        .continuous(radius)
         .flex()
         .items_center()
         .justify_center()
@@ -542,7 +541,6 @@ pub fn seg_item(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_sm()
                 .text_xs()
                 .cursor_pointer()
                 .when(active, |d| {
@@ -552,6 +550,7 @@ pub fn seg_item(
                     d.text_color(rgb(theme::MUTED))
                         .hover(|d| d.text_color(rgb(theme::TEXT)))
                 })
+                .continuous(theme::RADIUS_TAG)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| on_click(window, cx))
                 .child(label),
@@ -633,16 +632,15 @@ pub fn settings_card(rows: Vec<AnyElement>) -> impl IntoElement {
         .flex_col()
         .w_full()
         .min_w_0()
-        .rounded_lg()
         .border_1()
         .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::BG));
+        .bg(rgb(theme::BG))
+        .continuous(theme::RADIUS_CARD);
     let n = rows.len();
     for (i, row) in rows.into_iter().enumerate() {
         card = card.child(
             div()
-                .px_4()
-                .py_3()
+                .p_3()
                 .w_full()
                 .min_w_0()
                 .when(i + 1 < n, |d| {
@@ -673,7 +671,7 @@ pub fn setting_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap_1()
                 .child(
                     div()
                         .text_sm()
@@ -732,12 +730,11 @@ pub fn copy_chip(
         .aria_label(action)
         .aria_description(hint)
         .size_full()
-        .px(px(if compact { 3. } else { 8. }))
-        .rounded_md()
+        .px(px(if compact { 4. } else { 8. }))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(if compact { 3. } else { 4. }))
+        .gap_1()
         .whitespace_nowrap()
         .border_1()
         .border_color(rgb(if copied {
@@ -754,9 +751,10 @@ pub fn copy_chip(
         .focus_visible(theme::focus_ring)
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.38))
-        .when(enabled && !copied, |d| {
-            d.hover(|d| d.bg(rgb(theme::BG_SUNKEN)))
-        })
+        .continuous_hover(
+            theme::RADIUS_CONTROL,
+            (enabled && !copied).then(|| rgb(theme::BG_SUNKEN)),
+        )
         .when(enabled, |d| {
             d.on_click(move |_, window, cx| on_copy(window, cx))
         })
@@ -764,9 +762,9 @@ pub fn copy_chip(
             div()
                 .relative()
                 .h(px(16.))
-                .px(px(if compact { 3. } else { 4. }))
-                .rounded_sm()
+                .px_1()
                 .when(!copied, |d| d.bg(rgb(theme::BG_SUNKEN)))
+                .continuous(theme::RADIUS_TAG)
                 .flex_shrink_0()
                 .flex()
                 .items_center()

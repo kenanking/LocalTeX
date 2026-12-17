@@ -11,11 +11,12 @@ use super::super::theme;
 use super::super::widgets::IconKind;
 use super::chrome::{hud_pill, orig_action_capsule, orig_hud_disc};
 use super::geom::{
-    FILM_GAP, FILM_H, FILM_PAD_X, FILM_THUMB_H, FILM_THUMB_W, ZOOM_PILL_W, film_content_w,
-    film_pan_offset, zoom_factor_for_wheel, zoom_percent,
+    FILM_CELL_PAD, FILM_GAP, FILM_H, FILM_PAD_X, FILM_THUMB_H, FILM_THUMB_W, ZOOM_PILL_W,
+    film_content_w, film_pan_offset, zoom_factor_for_wheel, zoom_percent,
 };
 use crate::doc::ImageSlot;
 use crate::i18n::t;
+use crate::ui::corners::ContinuousCorners;
 
 impl MainWindow {
     pub(crate) fn render_orig_overlay(
@@ -325,12 +326,12 @@ impl MainWindow {
             row = row.child(
                 div()
                     .id(SharedString::from(format!("film-{id}")))
-                    .p(px(2.))
+                    .p(px(FILM_CELL_PAD))
                     .flex_shrink_0()
-                    .rounded_md()
                     .cursor_pointer()
                     .opacity(if on { 1.0 } else { 0.7 })
                     .when(on, |d| d.bg(theme::film_selected_ring()))
+                    .continuous(theme::RADIUS_CONTROL)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -343,13 +344,13 @@ impl MainWindow {
                         div()
                             .w(px(FILM_THUMB_W))
                             .h(px(FILM_THUMB_H))
-                            .rounded_sm()
                             .overflow_hidden()
                             .when_some(thumb.clone(), |d, img_data| {
                                 d.child(
                                     img(img_data)
                                         .w(px(FILM_THUMB_W))
                                         .h(px(FILM_THUMB_H))
+                                        .rounded(theme::RADIUS_TAG)
                                         .object_fit(gpui::ObjectFit::Cover),
                                 )
                             }),

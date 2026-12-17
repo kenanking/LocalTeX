@@ -18,6 +18,7 @@ use crate::ocr::{ModelInfo, ModelManifestState, ModelRuntimeState};
 use crate::state::AppState;
 use crate::state::ModelCheck;
 use crate::sysmon::{SysSnapshot, fmt_bytes, fmt_used_total};
+use crate::ui::corners::ContinuousCorners;
 
 pub(super) fn system_page(
     settings: Entity<SettingsPane>,
@@ -199,10 +200,10 @@ pub(super) fn model_group(
                                 .justify_center()
                                 .flex_shrink_0()
                                 .size(px(32.))
-                                .rounded_md()
                                 .bg(rgb(theme::BG_RAISED))
                                 .border_1()
                                 .border_color(rgb(theme::BORDER))
+                                .continuous(theme::RADIUS_CONTROL)
                                 .child(
                                     svg()
                                         .path(icon.asset_path())
@@ -554,13 +555,13 @@ fn wipe_btn(settings: Entity<SettingsPane>, enabled: bool) -> impl IntoElement {
         .relative()
         .h(px(28.))
         .px_3()
-        .rounded_md()
         .flex()
         .items_center()
         .justify_center()
         .border_1()
         .border_color(rgb(0xfecaca))
         .bg(theme::danger_soft())
+        .continuous(theme::RADIUS_CONTROL)
         .text_color(rgb(theme::DANGER))
         .when(!enabled, |d| d.opacity(0.45))
         .child(
@@ -624,15 +625,15 @@ pub(crate) fn wipe_confirmation(
                 .w(px(360.))
                 .max_w_full()
                 .overflow_hidden()
-                .rounded_lg()
                 .border_1()
                 .border_color(rgb(0xd5d5db))
                 .bg(rgb(theme::BG_RAISED))
+                .continuous(theme::RADIUS_CARD)
                 .shadow_lg()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
-                        .p_5()
+                        .p_3()
                         .flex()
                         .items_start()
                         .gap_3()
@@ -643,10 +644,10 @@ pub(crate) fn wipe_confirmation(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_lg()
                                 .border_1()
                                 .border_color(rgb(0xf2c9c5))
                                 .bg(theme::danger_soft())
+                                .continuous(theme::RADIUS_CONTROL)
                                 .child(
                                     svg()
                                         .path("icons/delete.svg")
@@ -677,14 +678,21 @@ pub(crate) fn wipe_confirmation(
                 )
                 .child(
                     div()
-                        .px_3()
-                        .py_2()
+                        .p_3()
                         .flex()
                         .justify_end()
                         .gap_2()
                         .border_t_1()
                         .border_color(rgb(theme::BORDER))
-                        .bg(rgb(theme::BG))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .top(-theme::RADIUS_CARD)
+                                .bg(rgb(theme::BG))
+                                .continuous(theme::RADIUS_CARD),
+                        )
                         .child(
                             div()
                                 .id("wipe-confirmation-cancel")
@@ -694,7 +702,6 @@ pub(crate) fn wipe_confirmation(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_md()
                                 .border_1()
                                 .border_color(rgb(if cancel_focused {
                                     theme::ACCENT
@@ -705,7 +712,7 @@ pub(crate) fn wipe_confirmation(
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .cursor_pointer()
-                                .hover(|d| d.bg(theme::row_hover()))
+                                .continuous_hover(theme::RADIUS_CONTROL, Some(theme::row_hover()))
                                 .on_click(move |_, _, cx| {
                                     settings_for_cancel
                                         .update(cx, |pane, cx| pane.dismiss_wipe_confirmation(cx));
@@ -720,10 +727,10 @@ pub(crate) fn wipe_confirmation(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_md()
                                 .border_1()
                                 .border_color(rgb(0xb91c1c))
                                 .bg(rgb(theme::DANGER))
+                                .continuous(theme::RADIUS_CONTROL)
                                 .text_color(rgb(theme::ON_ACCENT))
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::MEDIUM)
@@ -821,7 +828,7 @@ fn stat_line(label: impl Into<SharedString>, frac: Option<f32>, value: String) -
 
 fn cpu_line(snap: &SysSnapshot) -> AnyElement {
     let hist = &snap.cpu_hist;
-    let mut graph = div().id("cpu-spark").w_full().h(px(18.)).flex().gap(px(1.));
+    let mut graph = div().id("cpu-spark").w_full().h(px(18.)).flex().gap_1();
     let tip = rust_i18n::t!(
         "settings.cpu_history",
         n = crate::sysmon::CPU_HIST_LEN as u64 * crate::sysmon::SAMPLE_INTERVAL.as_millis() as u64
@@ -913,7 +920,7 @@ fn composition_block(
             div()
                 .flex()
                 .items_center()
-                .gap(px(5.))
+                .gap_1()
                 .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
                 .child(
                     div()

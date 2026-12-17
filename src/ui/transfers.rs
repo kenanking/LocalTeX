@@ -13,6 +13,7 @@ use crate::download::{Phase, Problem, Transfer};
 use crate::i18n::t;
 use crate::ocr::packs::Pack;
 use crate::state::AppState;
+use crate::ui::corners::ContinuousCorners;
 
 pub(super) fn mb(bytes: u64) -> String {
     let amount = format!("{:.1}", bytes as f64 / 1_000_000.);
@@ -225,8 +226,8 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_xl()
                     .bg(theme::accent_soft())
+                    .continuous(theme::RADIUS_GROUP)
                     .child(
                         svg()
                             .path(IconKind::Draw.asset_path())
@@ -306,10 +307,9 @@ impl MainWindow {
             .mx_3()
             .mt_2()
             .gap_2()
-            .px_3()
-            .py_2()
+            .p_2()
             .bg(theme::accent_soft())
-            .rounded_md()
+            .continuous(theme::RADIUS_PANEL)
             .child(
                 div()
                     .flex_1()

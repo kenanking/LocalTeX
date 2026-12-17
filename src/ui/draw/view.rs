@@ -6,6 +6,7 @@ use gpui::{
 use super::{DrawPaper, DrawTool};
 use crate::actions::{DrawEraser, DrawPen, DrawRedo, DrawUndo};
 use crate::i18n::t;
+use crate::ui::corners::ContinuousCorners;
 use crate::ui::main_window::{MainWindow, View};
 use crate::ui::theme;
 use crate::ui::widgets::{
@@ -14,7 +15,7 @@ use crate::ui::widgets::{
 
 use super::ink::ERASER_RADIUS;
 
-const DOCK_W: f32 = 314.0;
+const DOCK_W: f32 = 320.0;
 const PAPER_PITCH: f32 = 20.0;
 const PAPER_RULE_GAP: f32 = 28.0;
 const INK_WIDTH: f32 = 2.4;
@@ -126,7 +127,6 @@ impl MainWindow {
                             .id("draw-pad")
                             .size_full()
                             .relative()
-                            .rounded_md()
                             .border_1()
                             .border_color(rgb(theme::BORDER))
                             .overflow_hidden()
@@ -165,6 +165,7 @@ impl MainWindow {
                                 .size_full(),
                             )
                             .child(draw_dock(tool, paper, can_undo, can_redo, cx))
+                            .continuous_frame(theme::RADIUS_BOARD)
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -273,11 +274,11 @@ fn draw_dock(
         .px(px(4.))
         .flex()
         .items_center()
-        .gap(px(2.))
-        .rounded_md()
+        .gap_1()
         .bg(rgb(theme::BG_RAISED))
         .border_1()
         .border_color(rgb(theme::BORDER))
+        .continuous(theme::RADIUS_GROUP)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
             this.board.set_dock_hovered(*hovered);

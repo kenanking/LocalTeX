@@ -17,6 +17,7 @@ use crate::prefs::ContentFontSize;
 use crate::preview::{
     Eqno, Formula, InlineSeg, PreviewBlock, PreviewLayout, ScriptGlyph, segs_lines,
 };
+use crate::ui::corners::ContinuousCorners;
 use uuid::Uuid;
 
 struct TextRunSpec {
@@ -248,8 +249,7 @@ impl MainWindow {
                     .min_w_0()
                     .text_color(rgb(theme::INK))
                     .when(doc_title, |d| {
-                        d.pt(px(2.))
-                            .pb(px(6.))
+                        d.py_1()
                             .text_size(px(m.title))
                             .line_height(px(m.title_line))
                             .font_weight(gpui::FontWeight::BOLD)
@@ -416,8 +416,8 @@ impl MainWindow {
                     .w_full()
                     .min_w_0()
                     .p_3()
-                    .rounded_md()
                     .bg(rgb(theme::BG))
+                    .continuous(theme::RADIUS_CONTROL)
                     .font_family(theme::SOURCE_FONT)
                     .text_size(px(m.body))
                     .line_height(px(m.body_line))
@@ -558,7 +558,6 @@ impl MainWindow {
             .h(px(layout.height.max(1.0)))
             .border_1()
             .border_color(rgb(theme::BORDER))
-            .rounded_md()
             .overflow_hidden();
         for cell in &layout.cells {
             let header = cell.header;
@@ -613,7 +612,7 @@ impl MainWindow {
                     .child(body),
             );
         }
-        wrap
+        wrap.continuous_frame(theme::RADIUS_CONTROL)
     }
 
     fn render_segs(
@@ -782,7 +781,7 @@ impl MainWindow {
                         .flex()
                         .flex_none()
                         .items_baseline()
-                        .px(px(2.))
+                        .px_1()
                         .when(math_on, |d| d.bg(theme::accent_soft()))
                         .child(glyph)
                         .when(glue, |d| d.child(glue_el(paragraph, font)));
