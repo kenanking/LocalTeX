@@ -5,7 +5,9 @@ use crate::download::Phase;
 use crate::i18n::t;
 use crate::prefs::UpdateMode;
 use crate::state::AppState;
+use crate::ui::corners::ContinuousCorners;
 use crate::ui::icon_motion::IconButton;
+use crate::ui::motion;
 use crate::ui::theme;
 use crate::ui::tooltip::Group;
 use crate::ui::transfers::{bar, link, mb, phase_label, problem_hint, transfer_btn};
@@ -22,7 +24,7 @@ pub(super) fn page(
     expanded: Option<bool>,
     has_ink: bool,
     window: &mut Window,
-    cx: &App,
+    cx: &mut App,
 ) -> impl IntoElement + use<> {
     let small = window.viewport_size().width < px(650.);
     let commit = env!("LOCALTEX_GIT_COMMIT");
@@ -178,31 +180,62 @@ pub(super) fn page(
                     "update.release",
                     IconKind::Release,
                     "releases",
+                    window,
+                    cx,
                 ),
                 external(
                     "about-issues",
                     "update.issue",
                     IconKind::Notice,
                     "issues/new",
+                    window,
+                    cx,
                 ),
             ],
         ))
 }
 
-fn external(id: &'static str, title: &str, icon: IconKind, path: &'static str) -> AnyElement {
-    let button = ghost_btn(id, "", true, move |_, cx| {
-        cx.open_url(&format!("{REPO}/{path}"))
-    });
+fn external(
+    id: &'static str,
+    title: &str,
+    icon: IconKind,
+    path: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let hover = window.use_keyed_state(id, cx, |_, _| false);
+    let hovered = *hover.read(cx) && !window.last_input_was_touch();
+    let progress = motion::value(
+        id,
+        f32::from(hovered),
+        if hovered { 120. } else { 90. },
+        window,
+        cx,
+    );
+    let color = theme::row_hover();
     let label = t(title);
-    let element = button
-        .element
+    let element = div()
+        .id(id)
+        .accessibility_id(id)
+        .role(gpui::Role::Button)
         .aria_label(label.clone())
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(theme::focus_ring)
+        .cursor_pointer()
         .w_full()
+        .h(px(40.))
+        .flex()
+        .items_center()
         .gap_2()
-        .px_0()
+        .pl(px(14.))
+        .pr(px(6.))
         .text_sm()
-        .text_color(rgb(theme::TEXT));
-    IconButton::new(element, true, move |d, frame| {
+        .text_color(rgb(theme::TEXT))
+        .bg(color.alpha(color.a * progress))
+        .continuous(theme::RADIUS_GROUP)
+        .on_click(move |_, _, cx| cx.open_url(&format!("{REPO}/{path}")));
+    let button = IconButton::new(element, true, move |d, frame| {
         d.child(frame.svg(icon).size(px(16.)).text_color(rgb(theme::TEXT)))
             .child(div().flex_1().child(label))
             .child(
@@ -211,8 +244,20 @@ fn external(id: &'static str, title: &str, icon: IconKind, path: &'static str) -
                     .size(px(14.))
                     .text_color(rgb(theme::MUTED)),
             )
-    })
-    .into_any_element()
+    });
+    // Inset the link 6px horizontally and 4px vertically inside the card's 12px padding.
+    div()
+        .id(id)
+        .mx(px(-6.))
+        .my(px(-8.))
+        .on_hover(move |over, _, cx| {
+            hover.update(cx, |hover, cx| {
+                *hover = *over;
+                cx.notify();
+            });
+        })
+        .child(button)
+        .into_any_element()
 }
 
 fn message(updater: &Updater) -> (String, String, u32) {
