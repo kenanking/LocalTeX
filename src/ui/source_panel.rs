@@ -157,7 +157,7 @@ impl MainWindow {
                 .timer(crate::source::PREVIEW_FEEDBACK_DELAY)
                 .await;
             if let Err(err) = this.update(cx, |this, cx| {
-                this.schedule_derived_from_app(cx);
+                this.schedule_derived(cx);
                 cx.notify();
             }) {
                 eprintln!("preview update: {err}");

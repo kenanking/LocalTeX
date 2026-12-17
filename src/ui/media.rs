@@ -3,14 +3,14 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Context, Image, Priority, RenderImage, Window, prelude::*};
+use gpui::{App, Context, Priority, RenderImage, prelude::*};
 use uuid::Uuid;
 
 use super::intake_paper::IntakePaperSpec;
 use super::main_window::MainWindow;
 use crate::cache::{MediaCache, thumb_retain_ids};
 use crate::preview::{
-    DocDerived, derived_copy_rows, document_preview_with_dpr, raster_dpr, should_spawn_derived,
+    DocDerived, derived_copy_rows, document_preview_with_font, should_spawn_derived,
 };
 
 pub(crate) struct WindowMedia {
@@ -19,7 +19,6 @@ pub(crate) struct WindowMedia {
     delayed_error: Option<DocDerived>,
     derived_busy: bool,
     gc_scheduled: bool,
-    pub(crate) last_scale: f32,
     pub(crate) thumb_keep: Rc<RefCell<Vec<Uuid>>>,
     thumb_inflight: Rc<RefCell<HashSet<Uuid>>>,
     full_inflight: HashSet<Uuid>,
@@ -33,14 +32,13 @@ struct IntakePaperRender {
 }
 
 impl WindowMedia {
-    pub(crate) fn new(scale: f32) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             cache: Rc::new(RefCell::new(MediaCache::new())),
             derived: None,
             delayed_error: None,
             derived_busy: false,
             gc_scheduled: false,
-            last_scale: scale,
             thumb_keep: Rc::new(RefCell::new(Vec::new())),
             thumb_inflight: Rc::new(RefCell::new(HashSet::new())),
             full_inflight: HashSet::new(),
@@ -63,10 +61,6 @@ impl MainWindow {
         self.media.cache.borrow().full(id)
     }
 
-    pub(crate) fn math_image(&self, svg: &str, cx: &mut App) -> Arc<Image> {
-        self.media.cache.borrow_mut().math_image(svg, cx)
-    }
-
     pub(crate) fn schedule_media_gc(&mut self, cx: &mut Context<Self>) {
         if self.media.gc_scheduled {
             return;
@@ -87,7 +81,6 @@ impl MainWindow {
                 let mut media = this.media.cache.borrow_mut();
                 media.retain_thumbs(keep_thumbs.into_iter(), cx);
                 media.retain_fulls(keep_fulls.into_iter(), pin, cx);
-                media.trim_math(cx);
             });
         });
     }
@@ -284,16 +277,10 @@ impl MainWindow {
         .detach();
     }
 
-    pub(crate) fn schedule_derived(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.media.last_scale = window.scale_factor();
-        self.schedule_derived_from_app(cx);
-    }
-
-    pub(crate) fn schedule_derived_from_app(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn schedule_derived(&mut self, cx: &mut Context<Self>) {
         if self.intake.is_some() {
             return;
         }
-        let dpr = raster_dpr(self.media.last_scale);
         let selected = {
             let state = self.state.read(cx);
             state.selected_doc().map(|doc| {
@@ -315,7 +302,7 @@ impl MainWindow {
         }
         if let Some(delayed) = self.media.delayed_error.take()
             && ready
-            && delayed.matches(id, revision, dpr, &prefs)
+            && delayed.matches(id, revision, &prefs)
         {
             if self
                 .state
@@ -337,7 +324,7 @@ impl MainWindow {
             self.media
                 .derived
                 .as_ref()
-                .is_some_and(|d| d.matches(id, revision, dpr, &prefs)),
+                .is_some_and(|d| d.matches(id, revision, &prefs)),
             self.media.derived_busy,
         ) {
             return;
@@ -349,12 +336,11 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let built = cx
                 .background_spawn(async move {
-                    let preview = document_preview_with_dpr(&blocks, dpr, prefs.content_font);
+                    let preview = document_preview_with_font(&blocks, prefs.content_font);
                     let rows = derived_copy_rows(&blocks, &prefs);
                     DocDerived {
                         id,
                         revision,
-                        dpr,
                         inline_delim: prefs.inline_delim,
                         block_delim: prefs.block_delim,
                         content_font: prefs.content_font,
@@ -367,13 +353,7 @@ impl MainWindow {
                 this.media.derived_busy = false;
                 let state = this.state.read(cx);
                 if state.selected_doc().is_some_and(|doc| {
-                    !doc.source_pending
-                        && built.matches(
-                            doc.id,
-                            doc.revision,
-                            raster_dpr(this.media.last_scale),
-                            &state.prefs,
-                        )
+                    !doc.source_pending && built.matches(doc.id, doc.revision, &state.prefs)
                 }) {
                     if built
                         .preview
@@ -388,7 +368,7 @@ impl MainWindow {
                         this.media.derived = Some(built);
                     }
                 }
-                this.schedule_derived_from_app(cx);
+                this.schedule_derived(cx);
                 cx.notify();
             }) {
                 eprintln!("{}: derived preview: {err}", crate::identity::APP_SLUG);

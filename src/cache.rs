@@ -1,10 +1,10 @@
 //! GPU / CPU media lifetimes. Release `RenderImage` atlas tiles with
-//! `App::drop_image` and SVG `Image` assets with `ImageSource::remove_asset`.
+//! `App::drop_image`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use gpui::{App, Image, ImageFormat, ImageSource, RenderImage};
+use gpui::{App, RenderImage};
 use image::RgbaImage;
 use uuid::Uuid;
 
@@ -13,7 +13,6 @@ use crate::imgutil;
 pub const PIXEL_BUDGET: u64 = 192 * 1024 * 1024;
 pub const PIXEL_MAX_ENTRIES: usize = 2;
 pub const GPU_FULL_MAX: usize = 3;
-pub const MATH_IMG_MAX: usize = 512;
 pub const THUMB_VIEWPORT_MULT: usize = 3;
 pub const ROW_HEIGHT_PX: f32 = 56.0;
 
@@ -31,23 +30,10 @@ pub fn thumb_retain_ids(overlay_open: bool, history_keep: &[Uuid], visible: &[Uu
     }
 }
 
-fn svg_key(svg: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    svg.hash(&mut h);
-    h.finish()
-}
-
-struct MathSlot {
-    image: Arc<Image>,
-}
-
 pub struct MediaCache {
     thumbs: HashMap<Uuid, Arc<RenderImage>>,
     fulls: HashMap<Uuid, Arc<RenderImage>>,
     full_order: VecDeque<Uuid>,
-    math: HashMap<u64, MathSlot>,
-    math_order: VecDeque<u64>,
 }
 
 impl MediaCache {
@@ -56,8 +42,6 @@ impl MediaCache {
             thumbs: HashMap::new(),
             fulls: HashMap::new(),
             full_order: VecDeque::new(),
-            math: HashMap::new(),
-            math_order: VecDeque::new(),
         }
     }
 
@@ -89,24 +73,6 @@ impl MediaCache {
         self.fulls.insert(id, render);
         self.full_order.retain(|x| *x != id);
         self.full_order.push_back(id);
-    }
-
-    pub fn math_image(&mut self, svg: &str, _cx: &mut App) -> Arc<Image> {
-        let key = svg_key(svg);
-        if let Some(slot) = self.math.get(&key) {
-            self.math_order.retain(|k| *k != key);
-            self.math_order.push_back(key);
-            return slot.image.clone();
-        }
-        let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec()));
-        self.math.insert(
-            key,
-            MathSlot {
-                image: image.clone(),
-            },
-        );
-        self.math_order.push_back(key);
-        image
     }
 
     pub fn retain_thumbs(&mut self, keep: impl Iterator<Item = Uuid>, cx: &mut App) {
@@ -149,15 +115,6 @@ impl MediaCache {
         }
     }
 
-    pub fn trim_math(&mut self, cx: &mut App) {
-        while self.math.len() > MATH_IMG_MAX {
-            let Some(old) = self.math_order.pop_front() else {
-                break;
-            };
-            self.evict_math(old, cx);
-        }
-    }
-
     pub fn clear(&mut self, cx: &mut App) {
         for (_, image) in self.thumbs.drain() {
             cx.drop_image(image, None);
@@ -166,22 +123,12 @@ impl MediaCache {
             cx.drop_image(image, None);
         }
         self.full_order.clear();
-        for (_, slot) in self.math.drain() {
-            ImageSource::Image(slot.image).remove_asset(cx);
-        }
-        self.math_order.clear();
     }
 
     fn drop_full(&mut self, id: Uuid, cx: &mut App) {
         self.full_order.retain(|x| *x != id);
         if let Some(img) = self.fulls.remove(&id) {
             cx.drop_image(img, None);
-        }
-    }
-
-    fn evict_math(&mut self, key: u64, cx: &mut App) {
-        if let Some(slot) = self.math.remove(&key) {
-            ImageSource::Image(slot.image).remove_asset(cx);
         }
     }
 }

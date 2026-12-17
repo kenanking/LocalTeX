@@ -63,4 +63,4 @@ LocalTeX is a single Rust package built with [GPUI](https://github.com/zed-indus
 
 ## License
 
-LocalTeX is [MIT licensed](LICENSE). Built with [GPUI](https://github.com/zed-industries/gpui), [ONNX Runtime](https://github.com/microsoft/onnxruntime), [xcap](https://github.com/nashaofu/xcap), and [RaTeX](https://crates.io/crates/ratex-svg). Dependencies and model weights retain their respective licenses.
+LocalTeX is [MIT licensed](LICENSE). Built with [GPUI](https://github.com/zed-industries/gpui), [ONNX Runtime](https://github.com/microsoft/onnxruntime), [xcap](https://github.com/nashaofu/xcap), [MathGlyph](https://crates.io/crates/mathglyph), and [RaTeX](https://crates.io/crates/ratex-layout). Dependencies and model weights retain their respective licenses.

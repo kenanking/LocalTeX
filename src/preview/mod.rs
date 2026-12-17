@@ -1,10 +1,4 @@
-use anyhow::{Result, anyhow};
 use gpui::SharedString;
-use ratex_layout::layout_options::LayoutOptions;
-use ratex_layout::{layout, to_display_list};
-use ratex_parser::parser::parse;
-use ratex_svg::{SvgColorSyntax, SvgOptions, render_to_svg_with_color_syntax};
-use ratex_types::math_style::MathStyle;
 
 use crate::doc::{Block, BlockKind, BlockRole, MathRun, SnipKind, snip_kind, split_math};
 use crate::export::CopyKind;
@@ -14,25 +8,14 @@ use crate::table;
 use std::sync::Arc;
 use uuid::Uuid;
 
+mod formula;
 mod table_layout;
 
-const FONT_PAD: f64 = 3.0;
-const FONT_PAD_SCRIPT: f64 = 0.0;
-
-pub fn raster_dpr(scale: f32) -> f64 {
-    (f64::from(scale) * 1.5).clamp(1.0, 2.0)
-}
-
-#[derive(Clone, Debug)]
-pub struct SvgMath {
-    pub svg: String,
-    pub width: f32,
-    pub height: f32,
-}
+pub use formula::Formula;
 
 #[derive(Clone, Debug)]
 pub struct ScriptGlyph {
-    pub svg: SvgMath,
+    pub math: Formula,
     pub tex: String,
     pub kind: ScriptKind,
 }
@@ -42,7 +25,7 @@ pub enum InlineSeg {
     Text(String),
     Error { source: String, error: String },
     TextScript { nucleus: String, glyph: ScriptGlyph },
-    Math { svg: SvgMath, tex: String },
+    Math { math: Formula, tex: String },
 }
 
 fn seg_is_visible(seg: &InlineSeg) -> bool {
@@ -56,17 +39,17 @@ fn seg_is_visible(seg: &InlineSeg) -> bool {
 #[derive(Clone, Debug)]
 pub struct Eqno {
     pub raw: String,
-    pub math: Option<SvgMath>,
+    pub math: Option<Formula>,
 }
 
 impl Eqno {
-    fn new(raw: String, dpr: f64, font: ContentFontSize) -> Self {
-        let math = try_math(
+    fn new(raw: String, font: ContentFontSize) -> Self {
+        let math = latex_to_math(
             &crate::math::format_eqno(&raw),
-            MathStyle::Display,
-            dpr,
-            font,
-        );
+            true,
+            font.metrics().display_math,
+        )
+        .ok();
         Self { raw, math }
     }
 
@@ -90,7 +73,7 @@ pub enum PreviewBlock {
     },
     Caption(Vec<InlineSeg>),
     Display {
-        math: SvgMath,
+        math: Formula,
         eqno: Option<Eqno>,
     },
     Table(PreviewLayout),
@@ -142,7 +125,6 @@ pub struct PlacedCell {
 pub struct DocDerived {
     pub id: Uuid,
     pub revision: u64,
-    pub dpr: f64,
     pub inline_delim: InlineDelim,
     pub block_delim: BlockDelim,
     pub content_font: ContentFontSize,
@@ -176,10 +158,9 @@ pub fn derived_copy_rows(blocks: &[Block], prefs: &Prefs) -> Vec<DerivedCopyRow>
 }
 
 impl DocDerived {
-    pub fn matches(&self, id: Uuid, revision: u64, dpr: f64, prefs: &Prefs) -> bool {
+    pub fn matches(&self, id: Uuid, revision: u64, prefs: &Prefs) -> bool {
         self.id == id
             && self.revision == revision
-            && (self.dpr - dpr).abs() < 1e-6
             && self.inline_delim == prefs.inline_delim
             && self.block_delim == prefs.block_delim
             && self.content_font == prefs.content_font
@@ -190,92 +171,18 @@ pub(crate) fn should_spawn_derived(ready: bool, cache_hit: bool, busy: bool) -> 
     ready && !cache_hit && !busy
 }
 
-#[cfg(test)]
-pub fn latex_to_math(latex: &str, style: MathStyle) -> Result<SvgMath> {
-    latex_to_math_with_dpr(latex, style, raster_dpr(1.0))
-}
-
-#[cfg(test)]
-pub fn latex_to_math_with_dpr(latex: &str, style: MathStyle, dpr: f64) -> Result<SvgMath> {
-    latex_to_math_sized(
-        latex,
-        style,
-        dpr,
-        math_font_size(ContentFontSize::Medium, style),
-        FONT_PAD,
-    )
-}
-
-fn latex_to_math_sized(
-    latex: &str,
-    style: MathStyle,
-    dpr: f64,
-    font: f64,
-    pad: f64,
-) -> Result<SvgMath> {
+fn latex_to_math(latex: &str, display: bool, font: f32) -> Result<Formula, String> {
     let source = compact_tex(latex.trim());
     if source.is_empty() {
-        return Err(anyhow!("empty latex"));
+        return Err("empty latex".into());
     }
-    let svg = match render_math(&source, style, dpr, font, pad) {
-        Ok(svg) => svg,
-        Err(err) => {
-            if let Some(inner) = strip_env(&source, "aligned") {
-                render_math(&inner, style, dpr, font, pad)?
-            } else {
-                return Err(err);
-            }
-        }
-    };
-    let (width, height) =
-        svg_pt_size(&svg).unwrap_or((font as f32 * 2.0 * dpr as f32, font as f32 * dpr as f32));
-    Ok(SvgMath {
-        svg,
-        width: (width / dpr as f32).max(1.0),
-        height: (height / dpr as f32).max(1.0),
-    })
-}
-
-/// GPUI's usvg backend does not paint `rgba(...)` fills, so we emit `rgb(...)`.
-fn render_math(source: &str, style: MathStyle, dpr: f64, font: f64, pad: f64) -> Result<String> {
-    let ast = parse(source).map_err(|e| anyhow!("ratex parse: {e}"))?;
-    let opts = LayoutOptions {
-        style,
-        ..Default::default()
-    };
-    let tree = layout(&ast, &opts);
-    let list = to_display_list(&tree);
-    let opts = SvgOptions {
-        font_size: font * dpr,
-        padding: pad * dpr,
-        stroke_width: 0.7 * dpr,
-        embed_glyphs: true,
-        ..Default::default()
-    };
-    Ok(render_to_svg_with_color_syntax(
-        &list,
-        &opts,
-        SvgColorSyntax::Rgb,
-    ))
-}
-
-fn svg_pt_size(svg: &str) -> Option<(f32, f32)> {
-    let w = attr_pt(svg, "width")?;
-    let h = attr_pt(svg, "height")?;
-    if w > 0.0 && h > 0.0 {
-        Some((w, h))
-    } else {
-        None
-    }
-}
-
-fn attr_pt(svg: &str, name: &str) -> Option<f32> {
-    let key = format!("{name}=\"");
-    let i = svg.find(&key)? + key.len();
-    let rest = &svg[i..];
-    let end = rest.find('"')?;
-    let raw = rest[..end].trim().trim_end_matches("pt");
-    raw.parse().ok()
+    let layout = mathglyph::layout(&source, display)
+        .or_else(|error| {
+            let inner = strip_env(&source, "aligned").ok_or(error)?;
+            mathglyph::layout(&inner, display)
+        })
+        .map_err(|error| format!("ratex parse: {error}"))?;
+    Ok(Formula::new(&layout, font))
 }
 
 /// UniRec (and some LaTeX dumps) insert spaces around tokens (`\mathbf { z }`).
@@ -311,19 +218,6 @@ fn strip_env(s: &str, name: &str) -> Option<String> {
     }
 }
 
-fn math_font_size(font: ContentFontSize, style: MathStyle) -> f64 {
-    let m = font.metrics();
-    if matches!(style, MathStyle::Display) {
-        m.display_math
-    } else {
-        m.inline_math
-    }
-}
-
-fn try_math(latex: &str, style: MathStyle, dpr: f64, font: ContentFontSize) -> Option<SvgMath> {
-    latex_to_math_sized(latex, style, dpr, math_font_size(font, style), FONT_PAD).ok()
-}
-
 fn last_attach_char(segs: &[InlineSeg]) -> Option<char> {
     match segs.last()? {
         InlineSeg::Text(t) => t.chars().last(),
@@ -352,7 +246,7 @@ fn script_glyph_for(prev: Option<char>, tex: &str) -> Option<(ScriptKind, String
     if let Some(kind) = crate::math::script_kind(tex) {
         return Some((kind, crate::math::unwrap_script_body(tex).to_string()));
     }
-    if prev.is_some_and(|c| c.is_alphanumeric() || c == ')') && is_orphan_script_body(tex) {
+    if prev.is_some_and(|c| c.is_ascii_alphanumeric() || c == ')') && is_orphan_script_body(tex) {
         Some((ScriptKind::Sub, tex.trim().to_string()))
     } else {
         None
@@ -370,33 +264,12 @@ fn attach_script(segs: &mut Vec<InlineSeg>, glyph: ScriptGlyph) -> bool {
     true
 }
 
-fn math_only(tex: &str, style: MathStyle, dpr: f64, font: ContentFontSize) -> InlineSeg {
-    match latex_to_math_sized(tex, style, dpr, font.metrics().inline_math, FONT_PAD) {
-        Ok(svg) => InlineSeg::Math {
-            svg,
-            tex: tex.to_string(),
-        },
-        Err(error) => InlineSeg::Error {
-            source: format!("${tex}$"),
-            error: error.to_string(),
-        },
-    }
-}
-
-fn push_inline(
-    segs: &mut Vec<InlineSeg>,
-    tex: &str,
-    style: MathStyle,
-    dpr: f64,
-    font: ContentFontSize,
-) {
-    if matches!(style, MathStyle::Text)
-        && let Some((kind, body)) = script_glyph_for(last_attach_char(segs), tex)
-        && let Ok(svg) =
-            latex_to_math_sized(&body, style, dpr, font.metrics().script, FONT_PAD_SCRIPT)
+fn push_inline(segs: &mut Vec<InlineSeg>, tex: &str, font: ContentFontSize) {
+    if let Some((kind, body)) = script_glyph_for(last_attach_char(segs), tex)
+        && let Ok(math) = latex_to_math(&body, false, font.metrics().script)
     {
         let glyph = ScriptGlyph {
-            svg,
+            math,
             tex: tex.to_string(),
             kind,
         };
@@ -404,28 +277,29 @@ fn push_inline(
             return;
         }
     }
-    segs.push(math_only(tex, style, dpr, font));
+    segs.push(
+        match latex_to_math(tex, false, font.metrics().inline_math) {
+            Ok(math) => InlineSeg::Math {
+                math,
+                tex: tex.to_string(),
+            },
+            Err(error) => InlineSeg::Error {
+                source: format!("${tex}$"),
+                error,
+            },
+        },
+    );
 }
 
-fn segs_from_text(text: &str, math: MathStyle, dpr: f64, font: ContentFontSize) -> Vec<InlineSeg> {
-    segs_from_normalized(
-        &text.split_whitespace().collect::<Vec<_>>().join(" "),
-        math,
-        dpr,
-        font,
-    )
+fn segs_from_text(text: &str, font: ContentFontSize) -> Vec<InlineSeg> {
+    segs_from_normalized(&text.split_whitespace().collect::<Vec<_>>().join(" "), font)
 }
 
-fn segs_from_cell(text: &str, dpr: f64, font: ContentFontSize) -> Vec<InlineSeg> {
-    segs_from_normalized(&table::cell_display_text(text), MathStyle::Text, dpr, font)
+fn segs_from_cell(text: &str, font: ContentFontSize) -> Vec<InlineSeg> {
+    segs_from_normalized(&table::cell_display_text(text), font)
 }
 
-fn segs_from_normalized(
-    normalized: &str,
-    math: MathStyle,
-    dpr: f64,
-    font: ContentFontSize,
-) -> Vec<InlineSeg> {
+fn segs_from_normalized(normalized: &str, font: ContentFontSize) -> Vec<InlineSeg> {
     if normalized.is_empty() {
         return Vec::new();
     }
@@ -434,7 +308,7 @@ fn segs_from_normalized(
         match run {
             MathRun::Text(t) if !t.is_empty() => segs.push(InlineSeg::Text(t)),
             MathRun::Inline(tex) | MathRun::Display(tex) => {
-                push_inline(&mut segs, &tex, math, dpr, font);
+                push_inline(&mut segs, &tex, font);
             }
             MathRun::Text(_) => {}
         }
@@ -477,31 +351,20 @@ pub(crate) fn segs_lines(segs: &[InlineSeg]) -> Vec<Vec<InlineSeg>> {
 
 #[cfg(test)]
 pub fn inline_preview(text: &str) -> Vec<InlineSeg> {
-    segs_from_text(
-        text,
-        MathStyle::Text,
-        raster_dpr(1.0),
-        ContentFontSize::Medium,
-    )
+    segs_from_text(text, ContentFontSize::Medium)
 }
 
-fn push_table_block(html: &str, out: &mut Vec<PreviewBlock>, dpr: f64, font: ContentFontSize) {
+fn push_table_block(html: &str, out: &mut Vec<PreviewBlock>, font: ContentFontSize) {
     if let Some(table) = table::parse_html(html) {
         out.push(PreviewBlock::Table(table_layout::table_preview_layout(
-            &table, dpr, font,
+            &table, font,
         )));
     } else {
         out.push(PreviewBlock::Fallback(html.to_string()));
     }
 }
 
-fn push_display(
-    tex: &str,
-    fallback: &str,
-    dpr: f64,
-    font: ContentFontSize,
-    out: &mut Vec<PreviewBlock>,
-) {
+fn push_display(tex: &str, fallback: &str, font: ContentFontSize, out: &mut Vec<PreviewBlock>) {
     let canon = crate::math::canonicalize_tex(tex);
     let (body, tags) = crate::math::split_display_tag(&canon);
     let typeset = if body.is_empty() {
@@ -509,38 +372,28 @@ fn push_display(
     } else {
         body.as_str()
     };
-    match latex_to_math_sized(
-        typeset,
-        MathStyle::Display,
-        dpr,
-        math_font_size(font, MathStyle::Display),
-        FONT_PAD,
-    ) {
+    match latex_to_math(typeset, true, font.metrics().display_math) {
         Ok(math) => {
             let eqno = tags
                 .last()
                 .filter(|s| !s.is_empty())
                 .cloned()
-                .map(|raw| Eqno::new(raw, dpr, font));
+                .map(|raw| Eqno::new(raw, font));
             out.push(PreviewBlock::Display { math, eqno });
         }
         Err(error) => out.push(PreviewBlock::Error {
             source: fallback.to_string(),
-            error: error.to_string(),
+            error,
         }),
     }
 }
 
 #[cfg(test)]
 pub fn document_preview(blocks: &[Block]) -> Vec<PreviewBlock> {
-    document_preview_with_dpr(blocks, raster_dpr(1.0), ContentFontSize::Medium)
+    document_preview_with_font(blocks, ContentFontSize::Medium)
 }
 
-pub fn document_preview_with_dpr(
-    blocks: &[Block],
-    dpr: f64,
-    font: ContentFontSize,
-) -> Vec<PreviewBlock> {
+pub fn document_preview_with_font(blocks: &[Block], font: ContentFontSize) -> Vec<PreviewBlock> {
     let formula_only = matches!(snip_kind(blocks), SnipKind::Formula);
     let mut out = Vec::new();
     let mut para: Vec<InlineSeg> = Vec::new();
@@ -561,16 +414,16 @@ pub fn document_preview_with_dpr(
             BlockKind::Table => {
                 flush_para(&mut para, &mut out);
                 prev_body_text = false;
-                push_table_block(&block.text, &mut out, dpr, font);
+                push_table_block(&block.text, &mut out, font);
             }
             BlockKind::Formula => {
                 let (body, unwrapped_display) = crate::math::unwrap_formula(&block.text);
                 if formula_only || block.display || unwrapped_display {
                     flush_para(&mut para, &mut out);
                     prev_body_text = false;
-                    push_display(&body, &body, dpr, font, &mut out);
+                    push_display(&body, &body, font, &mut out);
                 } else {
-                    push_inline(&mut para, &body, MathStyle::Text, dpr, font);
+                    push_inline(&mut para, &body, font);
                     prev_body_text = false;
                 }
             }
@@ -578,7 +431,7 @@ pub fn document_preview_with_dpr(
                 if block.role.interrupts_prose() {
                     flush_para(&mut para, &mut out);
                     prev_body_text = false;
-                    let segs = segs_from_text(&block.text, MathStyle::Text, dpr, font);
+                    let segs = segs_from_text(&block.text, font);
                     if segs.iter().any(seg_is_visible) {
                         match block.role {
                             BlockRole::DocTitle | BlockRole::SectionTitle => {
@@ -615,11 +468,11 @@ pub fn document_preview_with_dpr(
                             }
                         }
                         MathRun::Inline(tex) => {
-                            push_inline(&mut para, &tex, MathStyle::Text, dpr, font);
+                            push_inline(&mut para, &tex, font);
                         }
                         MathRun::Display(tex) => {
                             flush_para(&mut para, &mut out);
-                            push_display(&tex, &format!("$${tex}$$"), dpr, font, &mut out);
+                            push_display(&tex, &format!("$${tex}$$"), font, &mut out);
                         }
                     }
                 }

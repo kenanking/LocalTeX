@@ -113,6 +113,13 @@ fn run(mut seat: instance::Seat) {
     gpui_platform::application()
         .with_assets(crate::icon::Assets)
         .run(move |cx: &mut App| {
+            let fonts = mathglyph::FONT_FILES
+                .iter()
+                .filter_map(|file| mathglyph::font_bytes(file))
+                .collect();
+            if let Err(error) = cx.text_system().add_fonts(fonts) {
+                eprintln!("Loading math fonts: {error}");
+            }
             let prefs = crate::prefs::Prefs::load();
             crate::i18n::set_language(prefs.ui_lang);
             crate::keymap::apply(cx, &prefs.shortcuts);

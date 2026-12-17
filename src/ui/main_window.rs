@@ -144,7 +144,7 @@ impl MainWindow {
             this.sync_intake(cx);
             if this.intake.is_none() {
                 this.ensure_selected_full(cx);
-                this.schedule_derived_from_app(cx);
+                this.schedule_derived(cx);
             }
             this.schedule_media_gc(cx);
             if this.orig.open && this.state.read(cx).selected().is_none() {
@@ -171,11 +171,6 @@ impl MainWindow {
         let history = HistoryPane::new(win_w, pinned);
         cx.observe_window_bounds(window, |this, window, cx| {
             refresh_preferences(cx);
-            let scale = window.scale_factor();
-            if (scale - this.media.last_scale).abs() > f32::EPSILON {
-                this.media.last_scale = scale;
-                this.schedule_derived(window, cx);
-            }
             let now_w: f32 = window.bounds().size.width.into();
             let pinned = this.state.read(cx).prefs.sidebar_pinned_collapsed;
             if this.history.fold.on_resize(now_w, pinned) {
@@ -197,7 +192,7 @@ impl MainWindow {
             strip_focus: cx.focus_handle().tab_stop(true),
             draw_focus,
             search,
-            media: WindowMedia::new(window.scale_factor()),
+            media: WindowMedia::new(),
             view: View::Library,
             settings_from_draw: false,
             board: DrawBoard::new(),
@@ -217,7 +212,7 @@ impl MainWindow {
         };
         this.sync_intake(cx);
         if this.intake.is_none() {
-            this.schedule_derived(window, cx);
+            this.schedule_derived(cx);
         }
         this
     }
@@ -445,7 +440,7 @@ impl MainWindow {
 
     fn resume_deferred_media(&mut self, cx: &mut Context<Self>) {
         self.ensure_selected_full(cx);
-        self.schedule_derived_from_app(cx);
+        self.schedule_derived(cx);
         self.schedule_media_gc(cx);
     }
 

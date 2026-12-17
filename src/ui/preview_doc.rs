@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, EntityId, MouseButton, SharedString, div, img, prelude::*, px, rgb,
+    AnyElement, App, Context, EntityId, MouseButton, SharedString, canvas, div, prelude::*, px, rgb,
 };
 
 use super::main_window::MainWindow;
@@ -15,7 +15,7 @@ use crate::i18n::t;
 use crate::math::ScriptKind;
 use crate::prefs::ContentFontSize;
 use crate::preview::{
-    Eqno, InlineSeg, PreviewBlock, PreviewLayout, ScriptGlyph, SvgMath, segs_lines,
+    Eqno, Formula, InlineSeg, PreviewBlock, PreviewLayout, ScriptGlyph, segs_lines,
 };
 use uuid::Uuid;
 
@@ -150,7 +150,7 @@ impl MainWindow {
                 .my(gpui::auto())
                 .flex()
                 .justify_center()
-                .child(self.math_img(math, cx))
+                .child(formula_el(math))
                 .into_any_element();
         }
 
@@ -277,7 +277,6 @@ impl MainWindow {
                 math,
                 eqno.as_ref(),
                 PreviewRenderContext { view, pane_w, font },
-                cx,
             ),
             PreviewBlock::Table(layout) => {
                 let handle = self.preview.nested_scroll(format!("tbl-{i}"));
@@ -467,10 +466,9 @@ impl MainWindow {
     fn render_display_math(
         &mut self,
         i: usize,
-        math: &SvgMath,
+        math: &Formula,
         eqno: Option<&Eqno>,
         render: PreviewRenderContext,
-        cx: &mut App,
     ) -> AnyElement {
         let PreviewRenderContext { view, pane_w, font } = render;
         let handle = self.preview.nested_scroll(format!("d-{i}"));
@@ -481,14 +479,13 @@ impl MainWindow {
             let eqno = eqno.expect("trailing requires eqno");
             let content_w = math.width + EQNO_GAP + tag_w.max(1.0);
             let content_h = math.height.max(eqno.height());
-            let img = self.math_img(math, cx);
-            let number = self.eqno_el(eqno, font, cx);
+            let number = Self::eqno_el(eqno, font);
             let row = div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .h(px(content_h))
-                .child(img)
+                .child(formula_el(math))
                 .child(div().w(px(EQNO_GAP)).h(px(1.)))
                 .child(number);
             return div()
@@ -507,18 +504,15 @@ impl MainWindow {
                 .into_any();
         }
 
-        let pane = {
-            let img = self.math_img(math, cx);
-            h_scroll_pane(
-                format!("d-{i}"),
-                handle,
-                Bar::Formula,
-                view,
-                (math.width, math.height),
-                hscroll_should_center(math.width, pane_w),
-                img,
-            )
-        };
+        let pane = h_scroll_pane(
+            format!("d-{i}"),
+            handle,
+            Bar::Formula,
+            view,
+            (math.width, math.height),
+            hscroll_should_center(math.width, pane_w),
+            formula_el(math),
+        );
         let mut inner = div().relative().w_full().min_w_0().child(pane);
         if let Some(eqno) = eqno {
             inner = inner.child(
@@ -529,20 +523,20 @@ impl MainWindow {
                     .h(px(math.height.max(1.0)))
                     .flex()
                     .items_center()
-                    .child(self.eqno_el(eqno, font, cx)),
+                    .child(Self::eqno_el(eqno, font)),
             );
         }
         div().w_full().min_w_0().py_3().child(inner).into_any()
     }
 
-    fn eqno_el(&mut self, eqno: &Eqno, font: ContentFontSize, cx: &mut App) -> AnyElement {
+    fn eqno_el(eqno: &Eqno, font: ContentFontSize) -> AnyElement {
         if let Some(math) = &eqno.math {
-            self.math_img(math, cx).into_any_element()
+            formula_el(math).into_any_element()
         } else {
             let m = font.metrics();
             div()
-                .text_size(px(m.display_math as f32))
-                .line_height(px(m.display_math as f32 + 4.0))
+                .text_size(px(m.display_math))
+                .line_height(px(m.display_math + 4.0))
                 .text_color(rgb(theme::INK))
                 .child(SharedString::from(crate::math::format_eqno(&eqno.raw)))
                 .into_any()
@@ -655,18 +649,24 @@ impl MainWindow {
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_end()
+            .items_baseline()
             .when(paragraph, |d| {
                 d.text_size(px(m.body))
-                    .line_height(px(m.inline_line))
+                    .line_height(px(m.body_line))
                     .text_color(rgb(theme::INK))
             });
         let sel = self.preview.sel.clone();
-        let line_h = if paragraph {
-            m.inline_line
+        let (font_size, line_h) = if paragraph {
+            (m.body, m.body_line)
         } else {
-            m.table_line
+            (m.caption, m.table_line)
         };
+        let text = cx.text_system();
+        let face = text.resolve_font(&gpui::Font::default());
+        let ascent = f32::from(text.ascent(face, px(font_size)));
+        let descent = f32::from(text.descent(face, px(font_size))).abs();
+        let baseline = (line_h + ascent - descent) * 0.5;
+        let mut before_punctuation = None;
         for (j, seg) in segs.iter().enumerate() {
             let glue = next_text_starts_with_space(segs.get(j + 1));
             let math_on = {
@@ -681,7 +681,7 @@ impl MainWindow {
                         if tok.is_empty() {
                             continue;
                         }
-                        row = row.child(self.text_run_el(
+                        let run = self.text_run_el(
                             TextRunSpec {
                                 run_id: format!("{id}-t-{j}-{k}"),
                                 block_id: id.clone(),
@@ -692,7 +692,19 @@ impl MainWindow {
                             },
                             sel.clone(),
                             font,
-                        ));
+                        );
+                        row = if let Some(formula) = before_punctuation.take() {
+                            row.child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_baseline()
+                                    .child(formula)
+                                    .child(run),
+                            )
+                        } else {
+                            row.child(run)
+                        };
                     }
                 }
                 InlineSeg::TextScript { nucleus, glyph } => {
@@ -703,10 +715,10 @@ impl MainWindow {
                             div()
                                 .flex()
                                 .flex_none()
-                                .items_end()
+                                .items_baseline()
                                 .flex_shrink_0()
                                 .when(math_on, |d| d.bg(theme::accent_soft()))
-                                .child(self.script_el(glyph, line_h, cx))
+                                .child(script_el(glyph, line_h, baseline))
                                 .when(glue, |d| d.child(glue_el(paragraph, font))),
                         );
                         continue;
@@ -733,11 +745,11 @@ impl MainWindow {
                                     .flex()
                                     .flex_row()
                                     .flex_none()
-                                    .items_end()
+                                    .items_baseline()
                                     .flex_shrink_0()
                                     .when(math_on, |d| d.bg(theme::accent_soft()))
                                     .child(run)
-                                    .child(self.script_el(glyph, line_h, cx))
+                                    .child(script_el(glyph, line_h, baseline))
                                     .when(glue, |d| d.child(glue_el(paragraph, font))),
                             );
                         } else {
@@ -764,30 +776,22 @@ impl MainWindow {
                         ));
                     }
                 }
-                InlineSeg::Math { svg, .. } => {
-                    let img = self.math_img(svg, cx);
-                    let glyph = if svg.height <= line_h + 2.0 {
-                        div()
-                            .flex_none()
-                            .h(px(line_h))
-                            .flex()
-                            .items_center()
-                            .child(img)
-                            .into_any()
+                InlineSeg::Math { math, .. } => {
+                    let glyph = inline_formula(math, line_h, baseline, 0.);
+                    let formula = div()
+                        .flex()
+                        .flex_none()
+                        .items_baseline()
+                        .px(px(2.))
+                        .when(math_on, |d| d.bg(theme::accent_soft()))
+                        .child(glyph)
+                        .when(glue, |d| d.child(glue_el(paragraph, font)));
+                    if matches!(segs.get(j + 1), Some(InlineSeg::Text(t)) if t.starts_with(closing_punctuation))
+                    {
+                        before_punctuation = Some(formula);
                     } else {
-                        img.into_any_element()
-                    };
-                    row = row.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_end()
-                            .flex_shrink_0()
-                            .px(px(1.))
-                            .when(math_on, |d| d.bg(theme::accent_soft()))
-                            .child(glyph)
-                            .when(glue, |d| d.child(glue_el(paragraph, font))),
-                    );
+                        row = row.child(formula);
+                    }
                 }
             }
         }
@@ -806,11 +810,13 @@ impl MainWindow {
             .flex_shrink_0()
             .when(spec.paragraph, |d| {
                 d.text_size(px(m.body))
-                    .line_height(px(m.inline_line))
+                    .line_height(px(m.body_line))
                     .text_color(rgb(theme::INK))
             })
             .when(!spec.paragraph, |d| {
-                d.text_size(px(m.caption)).text_color(rgb(theme::INK))
+                d.text_size(px(m.caption))
+                    .line_height(px(m.table_line))
+                    .text_color(rgb(theme::INK))
             })
             .child(selectable_run(
                 spec.run_id,
@@ -821,26 +827,42 @@ impl MainWindow {
                 sel,
             ))
     }
+}
 
-    fn script_el(&mut self, glyph: &ScriptGlyph, line_h: f32, cx: &mut App) -> AnyElement {
-        let img = self.math_img(&glyph.svg, cx);
-        match glyph.kind {
-            ScriptKind::Sub => img.into_any_element(),
-            ScriptKind::Super => {
-                let rise = (line_h - glyph.svg.height).max(0.0);
-                div().flex_none().pb(px(rise)).child(img).into_any()
-            }
-        }
-    }
+fn formula_el(math: &Formula) -> impl IntoElement + use<> {
+    let math = math.clone();
+    let (width, height) = (px(math.width), px(math.height));
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            math.paint(bounds.origin, window, cx);
+        },
+    )
+    .w(width)
+    .h(height)
+    .flex_shrink_0()
+}
 
-    fn math_img(&mut self, math: &SvgMath, cx: &mut App) -> impl IntoElement + use<> {
-        let image = self.math_image(&math.svg, cx);
-        img(image)
-            .w(px(math.width))
-            .h(px(math.height))
-            .flex_shrink_0()
-            .object_fit(gpui::ObjectFit::Contain)
-    }
+fn script_el(glyph: &ScriptGlyph, line_h: f32, baseline: f32) -> gpui::Div {
+    let shift = match glyph.kind {
+        ScriptKind::Sub => line_h * 0.12,
+        ScriptKind::Super => -line_h * 0.25,
+    };
+    inline_formula(&glyph.math, line_h, baseline, shift)
+}
+
+fn inline_formula(math: &Formula, line_h: f32, baseline: f32, shift: f32) -> gpui::Div {
+    let above = math.baseline - shift;
+    let top = above.max(baseline);
+    let bottom = line_h - baseline;
+    // GPUI text leaves expose the line box bottom to flex. The first child
+    // sets that same anchor, with extra room below for deep fractions.
+    div()
+        .flex()
+        .flex_none()
+        .items_start()
+        .child(div().w_0().h(px(top + bottom)))
+        .child(div().pt(px(top - above)).child(formula_el(math)))
 }
 
 const EQNO_GAP: f32 = 12.0;
@@ -898,9 +920,11 @@ fn glue_el(paragraph: bool, font: ContentFontSize) -> gpui::Div {
     div()
         .flex_shrink_0()
         .when(paragraph, |d| {
-            d.text_size(px(m.body)).line_height(px(m.inline_line))
+            d.text_size(px(m.body)).line_height(px(m.body_line))
         })
-        .when(!paragraph, |d| d.text_size(px(m.caption)))
+        .when(!paragraph, |d| {
+            d.text_size(px(m.caption)).line_height(px(m.table_line))
+        })
         .child("\u{00A0}")
 }
 
@@ -937,7 +961,7 @@ fn wrap_units(text: &str) -> Vec<(usize, String)> {
         }
         while i < text.len() {
             let c = text[i..].chars().next().expect("char");
-            if !c.is_whitespace() {
+            if !c.is_whitespace() && !closing_punctuation(c) {
                 break;
             }
             i += c.len_utf8();
@@ -945,6 +969,10 @@ fn wrap_units(text: &str) -> Vec<(usize, String)> {
         out.push((start, text[start..i].to_string()));
     }
     out
+}
+
+fn closing_punctuation(c: char) -> bool {
+    "，。；：！？、）】》」』".contains(c)
 }
 
 fn is_cjk(c: char) -> bool {
@@ -981,23 +1009,21 @@ mod tests {
         assert!(next_text_starts_with_space(Some(&InlineSeg::Text(
             " by 2.65%".into()
         ))));
-        let next_script = InlineSeg::TextScript {
-            nucleus: " by 2.65%, and AP".into(),
-            glyph: crate::preview::ScriptGlyph {
-                svg: crate::preview::SvgMath {
-                    svg: String::new(),
-                    width: 1.0,
-                    height: 1.0,
-                },
-                tex: "{}_{75}".into(),
-                kind: crate::math::ScriptKind::Sub,
-            },
-        };
-        assert!(next_text_starts_with_space(Some(&next_script)));
+        let runs = crate::preview::inline_preview("$x$ by 2.65%, and AP${}_{75}$");
+        assert!(matches!(runs.get(1), Some(InlineSeg::TextScript { .. })));
+        assert!(next_text_starts_with_space(runs.get(1)));
         assert!(!next_text_starts_with_space(Some(&InlineSeg::Text(
             ", and".into()
         ))));
         assert!(!next_text_starts_with_space(None));
+    }
+
+    #[test]
+    fn mixed_selection_preserves_the_original_formula() {
+        let text = r"亮核宽度$W\sim U(220,500)$像素";
+        let (copy, ranges) = super::concat_inline_segs(&crate::preview::inline_preview(text));
+        assert_eq!(copy, text);
+        assert_eq!(&copy[ranges[1].clone()], r"$W\sim U(220,500)$");
     }
 
     #[test]
@@ -1010,6 +1036,13 @@ mod tests {
     fn wrap_units_breaks_cjk_per_char() {
         let parts = wrap_units("你好");
         assert_eq!(parts, vec![(0, "你".into()), ("你".len(), "好".into())]);
+    }
+
+    #[test]
+    fn wrap_units_keep_closing_punctuation_with_the_previous_word() {
+        let parts = wrap_units("弧度。坐标");
+        assert_eq!(parts[1], ("弧".len(), "度。".into()));
+        assert_eq!(parts[2].0, "弧度。".len());
     }
 
     #[test]

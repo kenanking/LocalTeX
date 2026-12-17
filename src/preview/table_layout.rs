@@ -3,11 +3,7 @@ use crate::table::{self, Slot, Table};
 
 use super::{PlacedCell, PreviewLayout, segs_from_cell};
 
-pub(crate) fn table_preview_layout(
-    table: &Table,
-    dpr: f64,
-    font: ContentFontSize,
-) -> PreviewLayout {
+pub(crate) fn table_preview_layout(table: &Table, font: ContentFontSize) -> PreviewLayout {
     const PAD_X: f32 = 16.0;
     const PAD_Y: f32 = 8.0;
     const MIN_COL: f32 = 56.0;
@@ -167,7 +163,7 @@ pub(crate) fn table_preview_layout(
                         y: ys[r],
                         w,
                         h,
-                        segs: segs_from_cell(text, dpr, font),
+                        segs: segs_from_cell(text, font),
                         header: r < header_rows,
                         numeric: looks_numeric(text),
                         colspan: cs,

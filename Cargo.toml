@@ -27,10 +27,8 @@ fast_image_resize = "5"
 regex = "1"
 dirs = "6"
 global-hotkey = "0.8"
-ratex-parser = "0.1.14"
-ratex-layout = "0.1.14"
-ratex-types = "0.1.14"
-ratex-svg = { version = "0.1.14", features = ["standalone", "embed-fonts"] }
+# Use MathGlyph's layout and outlines. Its optional GPUI adapter pins gpui-pre 0.3.14.
+mathglyph = "0.1.0"
 # 1.x is the latest stable; 2.0 is still alpha (and already pulled by ort).
 smallvec = "1"
 rusqlite = { version = "0.40", features = ["bundled"] }

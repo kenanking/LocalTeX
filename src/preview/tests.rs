@@ -4,7 +4,6 @@ fn dummy_derived(id: Uuid) -> DocDerived {
     DocDerived {
         id,
         revision: 1,
-        dpr: 1.0,
         inline_delim: InlineDelim::Dollar,
         block_delim: BlockDelim::Dollars,
         content_font: ContentFontSize::Medium,
@@ -18,19 +17,17 @@ fn derived_rejects_another_document_and_older_revision() {
     let id = Uuid::new_v4();
     let other = Uuid::new_v4();
     let prefs = Prefs::default();
-    assert!(dummy_derived(id).matches(id, 1, 1.0, &prefs));
-    assert!(!dummy_derived(id).matches(other, 1, 1.0, &prefs));
-    assert!(!dummy_derived(id).matches(id, 2, 1.0, &prefs));
+    assert!(dummy_derived(id).matches(id, 1, &prefs));
+    assert!(!dummy_derived(id).matches(other, 1, &prefs));
+    assert!(!dummy_derived(id).matches(id, 2, &prefs));
 }
 
 #[test]
 fn invalid_display_preserves_engine_error_and_other_blocks() {
     let source = "Before\n\n$$\\frac{$$\n\nAfter\n\n$$x+1$$";
     let blocks = crate::source::parse_source(source, &Prefs::default()).unwrap();
-    let preview = document_preview_with_dpr(&blocks, 1.0, ContentFontSize::Medium);
-    let engine_error = latex_to_math_with_dpr(r"\frac{", MathStyle::Display, 1.0)
-        .unwrap_err()
-        .to_string();
+    let preview = document_preview_with_font(&blocks, ContentFontSize::Medium);
+    let engine_error = latex_to_math(r"\frac{", true, 18.).unwrap_err().to_string();
     assert!(preview.iter().any(|block| matches!(block, PreviewBlock::Error { source, error } if source.contains(r"\frac{") && error == &engine_error)));
     assert!(
         preview
@@ -65,27 +62,14 @@ fn derived_matches_false_when_content_font_differs() {
     let id = Uuid::new_v4();
     let derived = dummy_derived(id);
     let mut prefs = Prefs::default();
-    assert!(derived.matches(id, 1, 1.0, &prefs));
+    assert!(derived.matches(id, 1, &prefs));
     prefs.content_font = ContentFontSize::Large;
-    assert!(!derived.matches(id, 1, 1.0, &prefs));
+    assert!(!derived.matches(id, 1, &prefs));
 }
 
 #[test]
-fn renders_simple_formula_svg() {
-    let math = latex_to_math("E=mc^2", MathStyle::Display).expect("ratex");
-    let svg = &math.svg;
-    assert!(
-        svg.contains("<svg"),
-        "expected svg, got: {}",
-        &svg[..svg.len().min(200)]
-    );
-    assert!(
-        !svg.contains("rgba("),
-        "usvg cannot paint rgba() fills: {}",
-        &svg[..svg.len().min(200)]
-    );
-    assert!(svg.contains("rgb("));
-    let math = latex_to_math("E=mc^2", MathStyle::Display).expect("size");
+fn lays_out_simple_formula() {
+    let math = latex_to_math("E=mc^2", true, 18.).expect("mathglyph");
     assert!(math.width > 0.0 && math.height > 0.0);
     assert!(
         math.height < 48.0,
@@ -97,13 +81,9 @@ fn renders_simple_formula_svg() {
 #[test]
 fn renders_spaced_tokens_aligned() {
     let compact = r"\begin{aligned} {\mathbf{z}}_{v}^{i}=f_{v}^{(0)}({\mathbf{I}}_{i}^{\mathsf{opt}}), \\ \end{aligned}";
-    let svg = latex_to_math(compact, MathStyle::Display)
-        .expect("compact aligned")
-        .svg;
-    assert!(svg.contains("<svg"));
-    assert!(!svg.contains("rgba("));
+    latex_to_math(compact, true, 18.).expect("compact aligned");
     let spaced = r"\begin{aligned} {\mathbf { z } _ { v } ^ { i } } = f _ { v } ^ { ( 0 ) } ( \mathbf { I } _ { i } ^ { \mathsf { o p t } } ) , \\ \end{aligned}";
-    latex_to_math(spaced, MathStyle::Display).expect("spaced aligned");
+    latex_to_math(spaced, true, 18.).expect("spaced aligned");
     assert_eq!(
         compact_tex(r"\mathbf { z } _ { v } ^ { i }"),
         r"\mathbf{z}_{v}^{i}"
@@ -279,7 +259,7 @@ fn subscript_formula_is_marked_and_smaller() {
     let segs = inline_preview(r"H$_2$O");
     let sub = segs.iter().find_map(|s| match s {
         InlineSeg::TextScript { glyph, .. } if glyph.kind == ScriptKind::Sub => {
-            Some((glyph.svg.height, glyph.tex.as_str()))
+            Some((glyph.math.height, glyph.tex.as_str()))
         }
         _ => None,
     });
@@ -287,14 +267,14 @@ fn subscript_formula_is_marked_and_smaller() {
         panic!("expected a TextScript subscript, got {segs:?}");
     };
     assert!(tex.contains('2'), "subscript tex {tex}");
-    let full = inline_preview("$x$");
+    let full = inline_preview("$2$");
     let full_h = full
         .iter()
         .find_map(|s| match s {
-            InlineSeg::Math { svg, .. } => Some(svg.height),
+            InlineSeg::Math { math, .. } => Some(math.height),
             _ => None,
         })
-        .expect("inline x");
+        .expect("inline 2");
     assert!(
         sub_h < full_h,
         "subscript {sub_h} should be shorter than inline {full_h}"
@@ -461,21 +441,31 @@ fn section_title_is_heading_not_paragraph() {
 fn table_list_cell_keeps_item_breaks() {
     let html = "<table><tr><td>- one\n- two</td></tr></table>";
     let table = table::parse_html(html).unwrap();
-    let layout =
-        table_layout::table_preview_layout(&table, raster_dpr(1.0), ContentFontSize::Medium);
+    let layout = table_layout::table_preview_layout(&table, ContentFontSize::Medium);
     assert_eq!(layout.cells.len(), 1);
     let lines = segs_lines(&layout.cells[0].segs);
     assert_eq!(lines.len(), 2, "got {lines:?}");
 }
 
 #[test]
-fn raster_svg_is_larger_than_display_box() {
-    let math = latex_to_math("E=mc^2", MathStyle::Display).expect("ratex");
-    let file_w = super::attr_pt(&math.svg, "width").expect("svg width");
-    assert!(
-        file_w > math.width * raster_dpr(1.0) as f32 * 0.9,
-        "SVG file should be DPR-scaled, file={file_w} display={}",
-        math.width
+fn inline_formulas_retain_their_own_baselines() {
+    let dist = latex_to_math(r"W \sim U(220,500)", false, 16.).unwrap();
+    let simple = latex_to_math("n=1", false, 16.).unwrap();
+    let frac = latex_to_math(r"\frac{1}{2}", false, 16.).unwrap();
+    assert!((dist.baseline - 12.).abs() < 0.01);
+    assert!((dist.height - dist.baseline - 4.).abs() < 0.01);
+    assert!(simple.height - simple.baseline < dist.height - dist.baseline);
+    assert!(frac.height - frac.baseline > dist.height - dist.baseline);
+}
+
+#[test]
+fn formula_after_chinese_text_is_not_an_orphan_script() {
+    let segs = inline_preview("长宽比$U(2.4,3.8)$，坐标$(u,v)$。");
+    assert_eq!(
+        segs.iter()
+            .filter(|seg| matches!(seg, InlineSeg::Math { .. }))
+            .count(),
+        2
     );
 }
 
@@ -543,14 +533,14 @@ fn display_tag_is_sidecar_not_typeset() {
     }
     let (body, tags) = crate::math::split_display_tag(r"E=mc^2 \tag{11}");
     assert_eq!(tags, vec!["11".to_string()]);
-    latex_to_math(&body, MathStyle::Display).expect("body without tag");
+    latex_to_math(&body, true, 18.).expect("body without tag");
     let (body, _) = crate::math::unwrap_formula(
         r"{\rm ACC}=\frac{1}{N}I\left[\hat{y}_{i}=y_{i}\right],\\tag{1}\\
 \\",
     );
     let (body, tags) = crate::math::split_display_tag(&body);
     assert_eq!(tags, vec!["1".to_string()]);
-    latex_to_math(&body, MathStyle::Display).expect("repaired tag body");
+    latex_to_math(&body, true, 18.).expect("repaired tag body");
 }
 
 #[test]
@@ -584,8 +574,8 @@ fn display_formula_block_stays_display_with_neighbors() {
 #[test]
 fn display_style_sum_is_taller_than_text_style() {
     let tex = r"\sum_{i=1}^{n} i";
-    let display = latex_to_math(tex, MathStyle::Display).expect("display");
-    let inline = latex_to_math(tex, MathStyle::Text).expect("text");
+    let display = latex_to_math(tex, true, 18.).expect("display");
+    let inline = latex_to_math(tex, false, 16.).expect("text");
     assert!(
         display.height > inline.height,
         "display limits should sit above/below, h_d={} h_t={}",
@@ -606,7 +596,7 @@ fn preview_layout_merges_header_spans() {
 <tr><td>OpenCLIP</td><td>ViT-B/32</td><td>11.1</td><td>22.2</td><td>33.3</td></tr>
 </table>"#;
     let t = table::parse_html(html).unwrap();
-    let lay = table_layout::table_preview_layout(&t, raster_dpr(1.0), ContentFontSize::Medium);
+    let lay = table_layout::table_preview_layout(&t, ContentFontSize::Medium);
     let method = lay
         .cells
         .iter()
