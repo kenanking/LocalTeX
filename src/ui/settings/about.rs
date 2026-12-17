@@ -5,10 +5,11 @@ use crate::download::Phase;
 use crate::i18n::t;
 use crate::prefs::UpdateMode;
 use crate::state::AppState;
+use crate::ui::icon_motion::IconButton;
 use crate::ui::theme;
 use crate::ui::transfers::{bar, link, mb, phase_label, problem_hint, transfer_btn};
 use crate::ui::widgets::{
-    Tooltip, action_btn, ghost_btn, setting_row, settings_card, settings_group, switch,
+    IconKind, Tooltip, action_btn, ghost_btn, setting_row, settings_card, settings_group, switch,
 };
 use crate::update::{Package, Status, Updater, VERSION, check_error};
 
@@ -144,7 +145,7 @@ pub(super) fn page(
                         .text_color(rgb(theme::MUTED))
                         .child(
                             svg()
-                                .path("icons/shield.svg")
+                                .path(IconKind::Shield.asset_path())
                                 .size(px(14.))
                                 .flex_shrink_0()
                                 .text_color(rgb(theme::MUTED)),
@@ -158,41 +159,43 @@ pub(super) fn page(
                 external(
                     "about-releases",
                     "update.release",
-                    "icons/release.svg",
+                    IconKind::Release,
                     "releases",
                 ),
                 external(
                     "about-issues",
                     "update.issue",
-                    "icons/notice.svg",
+                    IconKind::Notice,
                     "issues/new",
                 ),
             ],
         ))
 }
 
-fn external(id: &'static str, title: &str, icon: &'static str, path: &'static str) -> AnyElement {
-    let mut button = ghost_btn(id, "", true, move |_, cx| {
+fn external(id: &'static str, title: &str, icon: IconKind, path: &'static str) -> AnyElement {
+    let button = ghost_btn(id, "", true, move |_, cx| {
         cx.open_url(&format!("{REPO}/{path}"))
     });
     let label = t(title);
-    button.element = button
+    let element = button
         .element
         .aria_label(label.clone())
         .w_full()
         .gap_2()
         .px_0()
         .text_sm()
-        .text_color(rgb(theme::TEXT))
-        .child(svg().path(icon).size(px(16.)).text_color(rgb(theme::TEXT)))
-        .child(div().flex_1().child(label))
-        .child(
-            svg()
-                .path("icons/external.svg")
-                .size(px(14.))
-                .text_color(rgb(theme::MUTED)),
-        );
-    button.into_any_element()
+        .text_color(rgb(theme::TEXT));
+    IconButton::new(element, true, move |d, frame| {
+        d.child(frame.svg(icon).size(px(16.)).text_color(rgb(theme::TEXT)))
+            .child(div().flex_1().child(label))
+            .child(
+                frame
+                    .svg(IconKind::External)
+                    .size(px(14.))
+                    .text_color(rgb(theme::MUTED)),
+            )
+    })
+    .into_any_element()
 }
 
 fn message(updater: &Updater) -> (String, String, u32) {

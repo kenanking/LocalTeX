@@ -29,6 +29,10 @@ struct Preferences {
 
 impl gpui::Global for Preferences {}
 
+pub(super) fn reduced_motion(cx: &App) -> bool {
+    cx.global::<Preferences>().reduced_motion || cx.reduce_motion()
+}
+
 impl Preferences {
     fn hide_at_rest(self, touch: bool) -> bool {
         self.contrast.is_none() && (touch || self.auto_hide)
@@ -323,7 +327,7 @@ impl ScrollArea {
                 let now = Instant::now();
                 let prefs = cx.global::<Preferences>();
                 let auto_hide = prefs.hide_at_rest(window.last_input_was_touch());
-                let reduced = prefs.reduced_motion || cx.reduce_motion();
+                let reduced = reduced_motion(cx);
                 let hit = if stuck
                     && auto_hide
                     && area.state.borrow().sticky_hidden(offset, now, reduced)

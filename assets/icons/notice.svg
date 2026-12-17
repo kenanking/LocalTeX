@@ -1,4 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-  <circle cx="12" cy="12" r="9.4"/>
-  <path d="M12 7v6m0 3.5v.1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none">
+  <g class="all">
+    <g class="ring">
+      <path d="M2.75 12A9.25 9.25 0 1 1 21.25 12A9.25 9.25 0 1 1 2.75 12Z" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="stem">
+      <path d="M12 6L12 13.25" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="dot">
+      <path d="M10.638 17.5A1.362 1.362 0 1 1 13.362 17.5A1.362 1.362 0 1 1 10.638 17.5Z" fill="#1a1a1a"/>
+    </g>
+  </g>
 </svg>

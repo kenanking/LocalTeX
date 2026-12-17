@@ -1,12 +1,13 @@
 use gpui::{
     AnyElement, Context, Entity, MouseButton, ObjectFit, SharedString, Window, div, img,
-    prelude::*, px, rgb, svg,
+    prelude::*, px, rgb,
 };
 #[cfg(target_os = "linux")]
 use gpui::{Bounds, CursorStyle, Decorations, HitboxBehavior, canvas};
 #[cfg(any(test, target_os = "linux"))]
 use gpui::{Pixels, Point, ResizeEdge, Size, Tiling, point};
 
+use super::icon_motion::IconButton;
 use super::main_window::{MainWindow, View};
 use super::theme;
 use super::widgets::{IconKind, action_btn, ghost_btn, icon_btn, status_dot};
@@ -143,52 +144,62 @@ impl MainWindow {
                     .child(crate::identity::APP_NAME),
             )
             .child(div().flex_1())
-            .child(window_control(
-                "window-minimize",
-                t("chrome.minimize"),
-                false,
-                div()
-                    .w(px(11.))
-                    .h(px(1.))
-                    .bg(rgb(theme::TEXT))
-                    .into_any_element(),
-                move |window, cx| {
-                    minimize_state.update(cx, |state, cx| {
-                        state.minimize_main(window, cx);
-                    });
-                },
-            ))
-            .child(window_control(
-                "window-maximize",
-                if window.is_maximized() {
-                    t("chrome.restore")
-                } else {
-                    t("chrome.maximize")
-                },
-                false,
-                div()
-                    .size(px(10.))
-                    .border_1()
-                    .border_color(rgb(theme::TEXT))
-                    .into_any_element(),
-                |window, _| window.zoom_window(),
-            ))
-            .child(window_control(
-                "window-close",
-                t("chrome.close"),
-                true,
-                svg()
-                    .path(IconKind::Close.asset_path())
-                    .size(px(14.))
-                    .text_color(rgb(theme::TEXT))
-                    .into_any_element(),
-                move |window, cx| {
-                    let action = close_state.read(cx).prefs.close_action;
-                    close_state.update(cx, |state, cx| {
-                        state.handle_main_close(action, window, cx);
-                    });
-                },
-            ))
+            .child(
+                window_control(
+                    "window-minimize",
+                    t("chrome.minimize"),
+                    false,
+                    move |window, cx| {
+                        minimize_state.update(cx, |state, cx| {
+                            state.minimize_main(window, cx);
+                        });
+                    },
+                )
+                .child(div().w(px(11.)).h(px(1.)).bg(rgb(theme::TEXT))),
+            )
+            .child(
+                window_control(
+                    "window-maximize",
+                    if window.is_maximized() {
+                        t("chrome.restore")
+                    } else {
+                        t("chrome.maximize")
+                    },
+                    false,
+                    |window, _| window.zoom_window(),
+                )
+                .child(
+                    div()
+                        .size(px(10.))
+                        .border_1()
+                        .border_color(rgb(theme::TEXT)),
+                ),
+            )
+            .child(
+                IconButton::new(
+                    window_control(
+                        "window-close",
+                        t("chrome.close"),
+                        true,
+                        move |window, cx| {
+                            let action = close_state.read(cx).prefs.close_action;
+                            close_state.update(cx, |state, cx| {
+                                state.handle_main_close(action, window, cx);
+                            });
+                        },
+                    ),
+                    true,
+                    |d, frame| {
+                        d.child(
+                            frame
+                                .svg(IconKind::Close)
+                                .size(px(14.))
+                                .text_color(rgb(theme::TEXT)),
+                        )
+                    },
+                )
+                .mouse_only(),
+            )
     }
 
     fn render_toolbar(
@@ -549,9 +560,8 @@ fn window_control(
     id: &'static str,
     hint: impl Into<SharedString>,
     close: bool,
-    glyph: AnyElement,
     on_click: impl Fn(&mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .w(px(40.))
@@ -573,7 +583,6 @@ fn window_control(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| on_click(window, cx))
         .tooltip(super::widgets::Tooltip::text(hint))
-        .child(glyph)
 }
 
 pub(crate) fn client_frame(content: impl IntoElement, window: &mut Window) -> AnyElement {

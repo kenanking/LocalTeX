@@ -2,6 +2,7 @@ mod chrome;
 mod detail;
 mod draw;
 mod history;
+mod icon_motion;
 mod intake;
 pub(crate) mod intake_paper;
 mod main_window;

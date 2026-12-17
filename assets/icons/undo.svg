@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-  <path d="M3 7v6h6"/>
-  <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6.7 2.9L3 13"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none">
+  <g class="all">
+    <g class="arrow">
+      <path d="M3.75 9L14.75 9A5.5 5.5 0 0 1 14.75 20L10 20M8.75 14L3.75 9L8.75 4" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
 </svg>

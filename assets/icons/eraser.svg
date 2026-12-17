@@ -1,5 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-  <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/>
-  <path d="M22 21H7"/>
-  <path d="m5 11 9 9"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none">
+  <g class="all">
+    <g class="paper">
+      <path d="M8.064 20.25L20.25 20.25" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="eraser">
+      <path d="M5.024 17.045C4.236 16.257 3.736 15.757 3.736 15.136C3.736 14.514 4.236 14.014 5.024 13.226L13.226 5.024C14.014 4.236 14.514 3.736 15.136 3.736C15.757 3.736 16.257 4.236 17.045 5.024L18.176 6.155C18.964 6.943 19.464 7.443 19.464 8.064C19.464 8.686 18.964 9.186 18.176 9.974L9.974 18.176C9.186 18.964 8.686 19.464 8.064 19.464C7.443 19.464 6.943 18.964 6.155 18.176Z" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="band">
+      <path d="M7.357 10.893L12.307 15.843" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
 </svg>

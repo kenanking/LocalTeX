@@ -1,9 +1,10 @@
 use gpui::{
     Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent,
-    SharedString, Window, canvas, div, img, prelude::*, px, rgb, rgba, svg,
+    SharedString, Window, canvas, div, img, prelude::*, px, rgb, rgba,
 };
 use uuid::Uuid;
 
+use super::super::icon_motion::IconButton;
 use super::super::main_window::MainWindow;
 use super::super::scroll::Bar;
 use super::super::theme;
@@ -435,7 +436,7 @@ fn nav_disc(
     disabled: bool,
     cx: &mut Context<MainWindow>,
 ) -> impl gpui::IntoElement + use<> {
-    div()
+    let element = div()
         .id(id)
         .absolute()
         .when(prev, |d| d.left(px(16.)))
@@ -463,11 +464,9 @@ fn nav_disc(
                 });
                 cx.notify();
             }))
-        })
-        .child(
-            svg()
-                .path(kind.asset_path())
-                .size(px(15.))
-                .text_color(rgb(theme::TEXT)),
-        )
+        });
+    IconButton::new(element, !disabled, move |d, frame| {
+        d.child(frame.svg(kind).size(px(15.)).text_color(rgb(theme::TEXT)))
+    })
+    .mouse_only()
 }

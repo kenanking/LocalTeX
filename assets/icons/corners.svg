@@ -1,6 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-  <path d="M8 4H4v4"/>
-  <path d="M16 4h4v4"/>
-  <path d="M8 20H4v-4"/>
-  <path d="M16 20h4v-4"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none">
+  <g class="all">
+    <g class="c0">
+      <path d="M3.75 7.25V6.5A2.75 2.75 0 0 1 6.5 3.75H7.25" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="c1">
+      <path d="M20.25 7.25V6.5A2.75 2.75 0 0 0 17.5 3.75H16.75" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="c2">
+      <path d="M20.25 16.75V17.5A2.75 2.75 0 0 1 17.5 20.25H16.75" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="c3">
+      <path d="M3.75 16.75V17.5A2.75 2.75 0 0 0 6.5 20.25H7.25" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g class="screen">
+      <path d="M7.75 11C7.75 10.071 7.75 9.482 8.116 9.116C8.482 8.75 9.071 8.75 10 8.75L14 8.75C14.929 8.75 15.518 8.75 15.884 9.116C16.25 9.482 16.25 10.071 16.25 11L16.25 13C16.25 13.929 16.25 14.518 15.884 14.884C15.518 15.25 14.929 15.25 14 15.25L10 15.25C9.071 15.25 8.482 15.25 8.116 14.884C7.75 14.518 7.75 13.929 7.75 13Z" fill="none" stroke="#1a1a1a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
 </svg>

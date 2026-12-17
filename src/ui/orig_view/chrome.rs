@@ -1,9 +1,10 @@
-use gpui::{Context, SharedString, div, prelude::*, px, rgb, rgba, svg};
+use gpui::{Context, SharedString, div, prelude::*, px, rgb, rgba};
 use uuid::Uuid;
 
+use super::super::icon_motion::IconButton;
 use super::super::main_window::MainWindow;
 use super::super::theme;
-use super::super::widgets::{ButtonElement, IconKind, Tooltip};
+use super::super::widgets::{IconKind, Tooltip};
 use crate::i18n::t;
 
 pub(crate) fn hud_pill() -> gpui::Div {
@@ -29,7 +30,7 @@ pub(crate) fn orig_hud_disc(
 ) -> impl gpui::IntoElement {
     let id = id.into();
     let tooltip = tooltip.into();
-    div()
+    let element = div()
         .id(id.clone())
         .accessibility_id(id)
         .role(gpui::Role::Button)
@@ -49,13 +50,10 @@ pub(crate) fn orig_hud_disc(
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(Tooltip::text(tooltip))
         .on_click(on_click)
-        .hover(|d| d.bg(theme::hud_pill_hover()))
-        .child(
-            svg()
-                .path(icon.asset_path())
-                .size(px(14.))
-                .text_color(rgb(0xffffff)),
-        )
+        .hover(|d| d.bg(theme::hud_pill_hover()));
+    IconButton::new(element, true, move |d, frame| {
+        d.child(frame.svg(icon).size(px(14.)).text_color(rgb(0xffffff)))
+    })
 }
 
 /// Compact light disc for the source-editor toolbar on paper, not the overlay HUD.
@@ -84,14 +82,10 @@ pub(crate) fn source_hud_disc(
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(Tooltip::text(tooltip))
         .when(enabled, |d| d.on_click(on_click))
-        .hover(|d| d.bg(rgb(theme::ACCENT_SOFT_FILL)))
-        .child(
-            svg()
-                .path(icon.asset_path())
-                .size(px(12.))
-                .text_color(rgb(theme::TEXT)),
-        );
-    ButtonElement { element, enabled }
+        .hover(|d| d.bg(rgb(theme::ACCENT_SOFT_FILL)));
+    IconButton::new(element, enabled, move |d, frame| {
+        d.child(frame.svg(icon).size(px(12.)).text_color(rgb(theme::TEXT)))
+    })
 }
 
 /// Outlined 24px disc, sits outside the source HUD pill (Done).
@@ -103,7 +97,7 @@ pub(crate) fn source_done_disc(
 ) -> impl gpui::IntoElement {
     let id = id.into();
     let tooltip = tooltip.into();
-    div()
+    let element = div()
         .id(id.clone())
         .accessibility_id(id)
         .role(gpui::Role::Button)
@@ -126,13 +120,10 @@ pub(crate) fn source_done_disc(
         .hover(|d| {
             d.bg(rgb(theme::ACCENT_SOFT_FILL))
                 .border_color(rgb(theme::ACCENT_BORDER))
-        })
-        .child(
-            svg()
-                .path(icon.asset_path())
-                .size(px(13.))
-                .text_color(rgb(theme::TEXT)),
-        )
+        });
+    IconButton::new(element, true, move |d, frame| {
+        d.child(frame.svg(icon).size(px(13.)).text_color(rgb(theme::TEXT)))
+    })
 }
 
 pub(crate) fn source_hud_bar() -> gpui::Div {
@@ -240,7 +231,7 @@ fn orig_capsule_btn(
     enabled: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl gpui::IntoElement {
-    div()
+    let element = div()
         .id(id)
         .w(px(26.))
         .h(px(22.))
@@ -255,11 +246,9 @@ fn orig_capsule_btn(
                 .hover(|d| d.bg(rgba(0xffffff24)))
                 .on_click(on_click)
         })
-        .when(!enabled, |d| d.opacity(0.38))
-        .child(
-            svg()
-                .path(icon.asset_path())
-                .size(px(14.))
-                .text_color(rgb(0xffffff)),
-        )
+        .when(!enabled, |d| d.opacity(0.38));
+    IconButton::new(element, enabled, move |d, frame| {
+        d.child(frame.svg(icon).size(px(14.)).text_color(rgb(0xffffff)))
+    })
+    .mouse_only()
 }

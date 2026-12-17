@@ -49,6 +49,7 @@ macro_rules! bundled {
 
 const BUNDLED: &[(&str, &[u8])] = bundled![
     "icon.svg",
+    "icons/LICENSE-Kubai.txt",
     "icons/library.svg",
     "icons/snip.svg",
     "icons/upload.svg",
@@ -273,7 +274,7 @@ mod tests {
             );
             assert!(
                 text.contains(r#"viewBox="0 0 24 24""#),
-                "{path} must stay on a 24-unit Lucide viewBox"
+                "{path} must stay on a 24-unit viewBox"
             );
         }
         assert!(

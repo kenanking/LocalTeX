@@ -3,6 +3,7 @@ use gpui::{
     relative, rgb, svg,
 };
 
+use super::icon_motion::IconButton;
 use super::theme;
 use crate::doc::OcrMeta;
 use crate::export::CopyKind;
@@ -157,6 +158,10 @@ pub enum IconKind {
     Expand,
     Corners,
     Close,
+    External,
+    Notice,
+    Release,
+    Shield,
 }
 
 impl IconKind {
@@ -185,11 +190,15 @@ impl IconKind {
             Self::Expand => "icons/expand.svg",
             Self::Corners => "icons/corners.svg",
             Self::Close => "icons/close.svg",
+            Self::External => "icons/external.svg",
+            Self::Notice => "icons/notice.svg",
+            Self::Release => "icons/release.svg",
+            Self::Shield => "icons/shield.svg",
         }
     }
 
     #[cfg(test)]
-    const ALL: [Self; 23] = [
+    pub(super) const ALL: [Self; 27] = [
         Self::Library,
         Self::Snip,
         Self::Upload,
@@ -213,6 +222,10 @@ impl IconKind {
         Self::Expand,
         Self::Corners,
         Self::Close,
+        Self::External,
+        Self::Notice,
+        Self::Release,
+        Self::Shield,
     ];
 }
 
@@ -281,11 +294,11 @@ pub fn icon_btn_sized(
             d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| on_click(window, cx))
         })
-        .tooltip(Tooltip::text(hint))
-        .child(
-            // GPUI skips painting the SVG mask without a text color.
-            svg()
-                .path(kind.asset_path())
+        .tooltip(Tooltip::text(hint));
+    IconButton::new(element, enabled, move |d, frame| {
+        d.child(
+            frame
+                .svg(kind)
                 .size(size.glyph)
                 .flex_shrink_0()
                 .text_color(rgb(theme::TEXT)),
@@ -301,8 +314,8 @@ pub fn icon_btn_sized(
                     .text_color(rgb(theme::MUTED))
                     .child(digit.to_string()),
             )
-        });
-    ButtonElement { element, enabled }
+        })
+    })
 }
 
 pub fn icon_btn_kbd(
@@ -387,7 +400,7 @@ pub(super) fn action_btn(
     filled: bool,
     enabled: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> ButtonElement {
+) -> IconButton {
     let id = id.into();
     let label = label.into();
     let element = div()
@@ -419,22 +432,19 @@ pub(super) fn action_btn(
         .when(enabled, |d| d.hover(|d| d.opacity(0.88)))
         .when(enabled, |d| {
             d.on_click(move |_, window, cx| on_click(window, cx))
-        })
-        .when_some(icon, |d, icon| {
-            d.gap_1()
-                .child(
-                    svg()
-                        .path(icon.asset_path())
-                        .size(px(16.))
-                        .text_color(rgb(if filled {
-                            theme::ON_ACCENT
-                        } else {
-                            theme::TEXT
-                        })),
-                )
-        })
-        .child(label);
-    ButtonElement { element, enabled }
+        });
+    let Some(icon) = icon else {
+        return IconButton::plain(element.child(label), enabled);
+    };
+    let color = if filled {
+        theme::ON_ACCENT
+    } else {
+        theme::TEXT
+    };
+    IconButton::new(element.gap_1(), enabled, move |d, frame| {
+        d.child(frame.svg(icon).size(px(16.)).text_color(rgb(color)))
+            .child(label)
+    })
 }
 
 pub fn ghost_btn(
