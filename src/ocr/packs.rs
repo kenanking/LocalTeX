@@ -98,9 +98,9 @@ impl Pack {
         Some(old)
     }
 
-    fn inspect(self, root: &Path) -> Result<String> {
+    pub(super) fn metadata(self, root: &Path) -> super::PackReport {
         let dir = root.join(self.name());
-        let report = match self {
+        match self {
             Self::Screen => onnx_meta::inspect_onnx_files(&[
                 (&dir.join(pipeline::LAYOUT_ONNX), "layout"),
                 (&dir.join(pipeline::ENCODER_ONNX), "unirec_encoder"),
@@ -110,7 +110,11 @@ impl Pack {
                 (&dir.join(inktex::ENCODER_ONNX), "inktex_encoder"),
                 (&dir.join(inktex::DECODER_ONNX), "inktex_decoder_step"),
             ]),
-        };
+        }
+    }
+
+    fn inspect(self, root: &Path) -> Result<String> {
+        let report = self.metadata(root);
         ensure!(
             report.state == ModelRuntimeState::Verified,
             "invalid model metadata"

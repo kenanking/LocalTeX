@@ -846,17 +846,6 @@ pub(super) const IGNORE_LABELS: [&str; 8] = [
     "chart",
 ];
 
-/// Strip a trailing `_NN` numeric suffix: "text_01" -> "text".
-pub(super) fn base_label(label: &str) -> &str {
-    if let Some((base, suffix)) = label.rsplit_once('_')
-        && !suffix.is_empty()
-        && suffix.chars().all(|c| c.is_ascii_digit())
-    {
-        return base;
-    }
-    label
-}
-
 pub(super) fn starts_with_relation(right: &str) -> bool {
     let rhs = right.trim_start();
     if let Some(cmd) = rhs.strip_prefix('\\') {

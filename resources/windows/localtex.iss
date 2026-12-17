@@ -27,10 +27,9 @@ DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir={#MyAppOutputDir}
 OutputBaseFilename=LocalTeX-v{#MyAppVersion}-Windows-{#MyAppArch}-Setup
-Compression=lzma2
+Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; Inno 6+ defaults to 120,120 for Setup and Uninstall.
 WizardSizePercent=100,100
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible

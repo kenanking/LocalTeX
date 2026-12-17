@@ -228,14 +228,11 @@ impl Vocab {
                 _ => {}
             }
         }
-        let mut token_to_id = std::collections::HashMap::with_capacity(id_to_token.len());
-        for (i, t) in id_to_token.iter().enumerate() {
-            token_to_id.insert(t.clone(), i as i64);
-        }
         let find = |key: &str| -> Result<i64> {
-            token_to_id
-                .get(key)
-                .copied()
+            id_to_token
+                .iter()
+                .position(|s| s == key)
+                .map(|i| i as i64)
                 .ok_or_else(|| anyhow!("vocab missing {}", key))
         };
         Ok(Self {
@@ -287,13 +284,13 @@ impl InkTex {
             &models_dir.join(ENCODER_ONNX),
             intra_threads,
             spinning,
-            true,
+            super::SessionKind::Standard,
         )?;
         let decoder = super::build_session(
             &models_dir.join(DECODER_ONNX),
             intra_threads,
             spinning,
-            true,
+            super::SessionKind::Standard,
         )?;
         let pack_metadata = super::inspect_onnx_pack(&[
             (&encoder, "inktex_encoder"),

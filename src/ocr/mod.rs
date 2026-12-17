@@ -64,6 +64,11 @@ impl Engine {
             for pack in Pack::ALL {
                 if info.available(pack) {
                     info.bytes[pack as usize] = pack.file_bytes(&root);
+                    let report = pack.metadata(&root);
+                    match pack {
+                        Pack::Screen => info.set_opendoc_metadata(report),
+                        Pack::Ink => info.set_handwriting_metadata(report),
+                    }
                 }
             }
         } else {
@@ -73,9 +78,7 @@ impl Engine {
                 info.select(pack, pack.discover(&root, &legacy));
             }
         }
-        let engine = Self::from_info(info);
-        engine.inspect_file_metadata();
-        engine
+        Self::from_info(info)
     }
 
     pub fn from_info(model_info: ModelInfo) -> Arc<Self> {
@@ -105,33 +108,6 @@ impl Engine {
 
     pub fn model_info(&self) -> ModelInfo {
         self.model_info.lock().expect("model info mutex").clone()
-    }
-
-    /// Read ONNX `metadata_props` from disk. Does not open an ORT session.
-    pub fn inspect_file_metadata(&self) {
-        if self.opendoc_ok {
-            let pack = opendoc_dir(&self.dir);
-            let metadata = onnx_meta::inspect_onnx_files(&[
-                (&pack.join(pipeline::LAYOUT_ONNX), "layout"),
-                (&pack.join(pipeline::ENCODER_ONNX), "unirec_encoder"),
-                (&pack.join(pipeline::DECODER_ONNX), "unirec_decoder"),
-            ]);
-            self.model_info
-                .lock()
-                .expect("model info mutex")
-                .set_opendoc_metadata(metadata);
-        }
-        if self.ink_ok {
-            let pack = handwriting_dir(&self.ink_dir);
-            let metadata = onnx_meta::inspect_onnx_files(&[
-                (&pack.join(inktex::ENCODER_ONNX), "inktex_encoder"),
-                (&pack.join(inktex::DECODER_ONNX), "inktex_decoder_step"),
-            ]);
-            self.model_info
-                .lock()
-                .expect("model info mutex")
-                .set_handwriting_metadata(metadata);
-        }
     }
 
     fn load_pack<T>(
@@ -283,16 +259,24 @@ fn ort_environment() -> Result<&'static ort::environment::Environment> {
         .map_err(|err| anyhow!("initialize ONNX Runtime: {err}"))
 }
 
-pub(crate) fn build_session(
-    path: &Path,
-    intra: usize,
-    spinning: bool,
-    memory_pattern: bool,
-) -> Result<Session> {
+enum SessionKind {
+    Layout,
+    UniRecEncoder,
+    Standard,
+}
+
+fn build_session(path: &Path, intra: usize, spinning: bool, kind: SessionKind) -> Result<Session> {
     fn e<E: std::fmt::Display>(err: E) -> anyhow::Error {
         anyhow!("{}", err)
     }
-    Session::builder(ort_environment()?)?
+    let mut builder = Session::builder(ort_environment()?)?;
+    // Large, variable-sized crops would pin the encoder's peak buffers until idle release.
+    if matches!(kind, SessionKind::UniRecEncoder) {
+        builder = builder
+            .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+            .map_err(e)?;
+    }
+    builder
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(e)?
         .with_intra_threads(intra)
@@ -301,7 +285,7 @@ pub(crate) fn build_session(
         .map_err(e)?
         .with_parallel_execution(false)
         .map_err(e)?
-        .with_memory_pattern(memory_pattern)
+        .with_memory_pattern(!matches!(kind, SessionKind::Layout))
         .map_err(e)?
         .with_flush_to_zero()
         .map_err(e)?
@@ -598,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn inspect_file_metadata_verifies_installed_packs_without_sessions() {
+    fn load_verifies_installed_packs_without_sessions() {
         let dir = models_dir();
         if !pack_present(&opendoc_dir(&dir), &OPENDOC_FILES)
             && !pack_present(&handwriting_dir(&dir), &INK_FILES)
@@ -606,8 +590,6 @@ mod tests {
             return;
         }
         let engine = Engine::load();
-        assert!(engine.sessions_are_empty());
-        engine.inspect_file_metadata();
         assert!(engine.sessions_are_empty());
         let info = engine.model_info();
         if pack_present(&opendoc_dir(&dir), &OPENDOC_FILES) {

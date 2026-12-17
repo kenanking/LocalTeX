@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -201,16 +202,9 @@ impl Store {
             return Err(err);
         }
 
-        let blocks_json = encode_blocks_json(&doc.blocks)?;
-        let ocr_json = encode_blocks_json(if doc.ocr_blocks.is_empty() {
-            &doc.blocks
-        } else {
-            &doc.ocr_blocks
-        })?;
-        let search_text = doc
-            .raw_text
-            .clone()
-            .unwrap_or_else(|| Document::search_text_for_blocks(&doc.blocks));
+        let (blocks_json, ocr_json) = encode_snapshots(doc)?;
+        let (status, error) = status_fields(&doc.status);
+        let search_text = search_text(doc.raw_text.as_deref(), &doc.blocks);
         let first_line = doc.first_line();
         let conn = self.conn.lock().map_err(|_| anyhow!("store lock"))?;
         let sql = conn.execute(
@@ -222,13 +216,13 @@ impl Store {
                 first_line,
                 blocks_json,
                 search_text,
-                thumb.clone(),
+                thumb,
                 doc.ocr.map(|m| m.elapsed_s as f64),
                 doc.ocr.and_then(|m| m.confidence).map(|c| c as f64),
-                ocr_json,
+                ocr_json.as_ref().unwrap_or(&blocks_json),
                 doc.raw_text,
-                status_fields(&doc.status).0,
-                status_fields(&doc.status).1,
+                status,
+                error,
             ],
         );
         if let Err(err) = sql {
@@ -240,16 +234,9 @@ impl Store {
     }
 
     pub fn update_ocr(&self, doc: &Document) -> Result<()> {
-        let blocks_json = encode_blocks_json(&doc.blocks)?;
-        let ocr_json = encode_blocks_json(if doc.ocr_blocks.is_empty() {
-            &doc.blocks
-        } else {
-            &doc.ocr_blocks
-        })?;
-        let search_text = doc
-            .raw_text
-            .clone()
-            .unwrap_or_else(|| Document::search_text_for_blocks(&doc.blocks));
+        let (blocks_json, ocr_json) = encode_snapshots(doc)?;
+        let (status, error) = status_fields(&doc.status);
+        let search_text = search_text(doc.raw_text.as_deref(), &doc.blocks);
         let conn = self.conn.lock().map_err(|_| anyhow!("store lock"))?;
         let updated = conn.execute(
             "UPDATE snips SET first_line = ?1, blocks_json = ?2, search_text = ?3, ocr_s = ?4, confidence = ?5, ocr_blocks_json = ?6, raw_text = ?8, processing_status = ?9, processing_error = ?10 WHERE id = ?7",
@@ -259,11 +246,11 @@ impl Store {
                 search_text,
                 doc.ocr.map(|m| m.elapsed_s as f64),
                 doc.ocr.and_then(|m| m.confidence).map(|c| c as f64),
-                ocr_json,
+                ocr_json.as_ref().unwrap_or(&blocks_json),
                 doc.id.to_string(),
                 doc.raw_text,
-                status_fields(&doc.status).0,
-                status_fields(&doc.status).1,
+                status,
+                error,
             ],
         )?;
         anyhow::ensure!(updated == 1, "snip {} is missing during OCR update", doc.id);
@@ -272,10 +259,7 @@ impl Store {
 
     fn update_blocks(&self, doc: &ContentUpdate) -> Result<()> {
         let blocks_json = encode_blocks_json(&doc.blocks)?;
-        let search_text = doc
-            .raw_text
-            .clone()
-            .unwrap_or_else(|| Document::search_text_for_blocks(&doc.blocks));
+        let search_text = search_text(doc.raw_text.as_deref(), &doc.blocks);
         let conn = self.conn.lock().map_err(|_| anyhow!("store lock"))?;
         let updated = conn.execute(
             "UPDATE snips SET first_line = ?1, blocks_json = ?2, search_text = ?3, raw_text = ?5 WHERE id = ?4",
@@ -388,6 +372,23 @@ impl Store {
                 collect_ids(&mut fallback, params![start_ms, end_ms, like])
             }
         }
+    }
+}
+
+// Most snips are unedited. Bind the same JSON twice without serializing it twice.
+fn encode_snapshots(doc: &Document) -> Result<(String, Option<String>)> {
+    let original = if doc.ocr_blocks.is_empty() || doc.ocr_blocks == doc.blocks {
+        None
+    } else {
+        Some(encode_blocks_json(&doc.ocr_blocks)?)
+    };
+    Ok((encode_blocks_json(&doc.blocks)?, original))
+}
+
+fn search_text<'a>(raw: Option<&'a str>, blocks: &[Block]) -> Cow<'a, str> {
+    match raw {
+        Some(text) => Cow::Borrowed(text),
+        None => Cow::Owned(Document::search_text_for_blocks(blocks)),
     }
 }
 

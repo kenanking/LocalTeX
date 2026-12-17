@@ -18,7 +18,7 @@ use super::imgops::{self, RgbImg};
 use super::layout::{self, IMAGE_LABELS, Region};
 use super::text::{self, IGNORE_LABELS};
 use super::unirec::{RecognizeOut, Tokenizer, UniRec};
-use super::{PackReport, build_session, inspect_onnx_pack};
+use super::{PackReport, SessionKind, build_session, inspect_onnx_pack};
 use crate::doc::{Block, BlockKind, BlockRole, OcrMeta, Rect};
 use crate::identity::APP_SLUG;
 
@@ -52,9 +52,20 @@ impl Pipeline {
             "{APP_SLUG}: intra_op_threads={intra} spinning={}",
             if spinning { "on" } else { "off" }
         );
-        let layout = build_session(&dir.join(LAYOUT_ONNX), intra, spinning, false)?;
-        let encoder = build_session(&dir.join(ENCODER_ONNX), intra, spinning, true)?;
-        let decoder = build_session(&dir.join(DECODER_ONNX), intra, spinning, true)?;
+        let layout = build_session(&dir.join(LAYOUT_ONNX), intra, spinning, SessionKind::Layout)?;
+        layout::validate(&layout)?;
+        let encoder = build_session(
+            &dir.join(ENCODER_ONNX),
+            intra,
+            spinning,
+            SessionKind::UniRecEncoder,
+        )?;
+        let decoder = build_session(
+            &dir.join(DECODER_ONNX),
+            intra,
+            spinning,
+            SessionKind::Standard,
+        )?;
         let pack_metadata = inspect_onnx_pack(&[
             (&layout, "layout"),
             (&encoder, "unirec_encoder"),
@@ -119,10 +130,7 @@ impl Pipeline {
         let try_empty = n_layout == 1
             && image.w <= 1600
             && image.h <= 220
-            && matches!(
-                text::base_label(&regions[0].label),
-                "image" | "chart" | "table"
-            )
+            && matches!(regions[0].label, "image" | "chart" | "table")
             && region_area(regions[0].coord) >= 0.48 * (image.w * image.h) as f32;
         // Pair before the move: number-block index → display_formula index.
         let tag_pairs = pair_formula_numbers(&regions);
@@ -134,13 +142,14 @@ impl Pipeline {
         let mut retry_whole = regions.is_empty();
 
         for region in regions {
-            let base = text::base_label(&region.label);
+            let base = region.label;
             let kind = rec_kind(base);
             if kind == RecKind::Skip {
                 pending.push(None);
                 continue;
             }
-            let Some(crop) = region.img else {
+            let [x1, y1, x2, y2] = region.coord;
+            let Some(crop) = imgops::crop(image, x1, y1, x2, y2) else {
                 pending.push(None);
                 continue;
             };
@@ -164,7 +173,7 @@ impl Pipeline {
             timing.add(&out);
             conf.add(out.p_sum, out.p_n, region.score, region.coord);
             pending.push(Some(PendingRec {
-                base: base.to_string(),
+                base,
                 coord: region.coord,
                 text: postprocess(kind, out.text),
             }));
@@ -207,7 +216,7 @@ impl Pipeline {
             if rec.base == "formula_number" {
                 continue;
             }
-            if let Some(block) = to_doc_block(&rec.base, rec.coord, &rec.text) {
+            if let Some(block) = to_doc_block(rec.base, rec.coord, &rec.text) {
                 blocks.push(block);
             }
         }
@@ -482,7 +491,7 @@ pub(super) fn mix_confidence(token: Option<f32>, layout: Option<f32>) -> Option<
 }
 
 struct PendingRec {
-    base: String,
+    base: &'static str,
     coord: [f32; 4],
     text: String,
 }
@@ -491,12 +500,12 @@ fn pair_formula_numbers(regions: &[Region]) -> HashMap<usize, usize> {
     let formulas: Vec<usize> = regions
         .iter()
         .enumerate()
-        .filter(|(_, r)| text::base_label(&r.label) == "display_formula")
+        .filter(|(_, r)| r.label == "display_formula")
         .map(|(i, _)| i)
         .collect();
     let mut pairs = HashMap::new();
     for (i, r) in regions.iter().enumerate() {
-        if text::base_label(&r.label) != "formula_number" {
+        if r.label != "formula_number" {
             continue;
         }
         if r.score < FORMULA_NUMBER_MIN_SCORE {
@@ -563,11 +572,10 @@ fn bbox_to_rect(coord: [f32; 4]) -> Rect {
 mod tests {
     use super::*;
 
-    fn region(label: &str, coord: [f32; 4]) -> Region {
+    fn region(label: &'static str, coord: [f32; 4]) -> Region {
         Region {
-            label: label.into(),
+            label,
             coord,
-            img: None,
             score: 1.0,
         }
     }
@@ -679,9 +687,9 @@ mod tests {
     #[test]
     fn pair_formula_numbers_same_line() {
         let regions = vec![
-            region("display_formula_01", [10.0, 10.0, 110.0, 40.0]),
-            region("formula_number_02", [120.0, 14.0, 138.0, 36.0]),
-            region("formula_number_03", [120.0, 80.0, 138.0, 100.0]),
+            region("display_formula", [10.0, 10.0, 110.0, 40.0]),
+            region("formula_number", [120.0, 14.0, 138.0, 36.0]),
+            region("formula_number", [120.0, 80.0, 138.0, 100.0]),
         ];
         let pairs = pair_formula_numbers(&regions);
         assert_eq!(pairs.get(&1), Some(&0));

@@ -5,62 +5,35 @@ pub(super) const SCHEMA_VERSION: i32 = 3;
 
 pub(super) fn migrate(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    migrate_inner(&tx)?;
-    tx.commit()?;
-    Ok(())
-}
-
-fn migrate_inner(conn: &Connection) -> Result<()> {
-    let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version: i32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version > SCHEMA_VERSION {
         return Err(anyhow!(
             "snips.db schema version {version} is newer than this app ({SCHEMA_VERSION})"
         ));
     }
-    if !snips_table_exists(conn)? {
-        conn.execute_batch(SNIPS_TABLE)?;
-        ensure_aux(conn)?;
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        return Ok(());
-    }
-
-    let names = snips_column_names(conn)?;
-    let missing: Vec<_> = SNIPS_COLUMNS
-        .iter()
-        .copied()
-        .filter(|column| !names.iter().any(|name| name == column))
-        .collect();
-    if !missing.is_empty() {
-        return Err(anyhow!(
-            "snips schema is missing required columns: {}",
-            missing.join(", ")
-        ));
-    }
-    if version < 3 {
-        for (column, definition) in [
-            ("raw_text", "TEXT"),
-            ("processing_status", "TEXT NOT NULL DEFAULT 'ready'"),
-            ("processing_error", "TEXT"),
-        ] {
-            if !names.iter().any(|name| name == column) {
-                conn.execute_batch(&format!(
-                    "ALTER TABLE snips ADD COLUMN {column} {definition}"
-                ))?;
-            }
+    if master_object_exists(&tx, "table", "snips")? {
+        let names = snips_column_names(&tx)?;
+        let missing: Vec<_> = SNIPS_COLUMNS
+            .iter()
+            .copied()
+            .filter(|column| !names.iter().any(|name| name == column))
+            .collect();
+        if !missing.is_empty() {
+            return Err(anyhow!(
+                "snips schema is missing required columns: {}",
+                missing.join(", ")
+            ));
         }
+    } else {
+        tx.execute_batch(SNIPS_TABLE)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
-    let names = snips_column_names(conn)?;
-    for column in ["raw_text", "processing_status", "processing_error"] {
-        if !names.iter().any(|name| name == column) {
-            return Err(anyhow!("snips schema is missing required column {column}"));
-        }
-    }
-    ensure_aux(conn)?;
-    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    ensure_aux(&tx)?;
+    tx.commit()?;
     Ok(())
 }
 
-const SNIPS_COLUMNS: [&str; 9] = [
+const SNIPS_COLUMNS: [&str; 12] = [
     "id",
     "created_at",
     "first_line",
@@ -70,6 +43,9 @@ const SNIPS_COLUMNS: [&str; 9] = [
     "ocr_s",
     "confidence",
     "ocr_blocks_json",
+    "raw_text",
+    "processing_status",
+    "processing_error",
 ];
 
 const SNIPS_TABLE: &str = "
@@ -97,14 +73,6 @@ fn snips_column_names(conn: &Connection) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn snips_table_exists(conn: &Connection) -> Result<bool> {
-    master_table_exists(conn, "snips")
-}
-
-fn master_table_exists(conn: &Connection, name: &str) -> Result<bool> {
-    master_object_exists(conn, "table", name)
-}
-
 fn master_object_exists(conn: &Connection, kind: &str, name: &str) -> Result<bool> {
     let n: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = ?1 AND name = ?2",
@@ -115,7 +83,7 @@ fn master_object_exists(conn: &Connection, kind: &str, name: &str) -> Result<boo
 }
 
 fn ensure_aux(conn: &Connection) -> Result<()> {
-    let fts_exists = master_table_exists(conn, "snips_fts")?;
+    let fts_exists = master_object_exists(conn, "table", "snips_fts")?;
     let triggers_complete = ["snips_ai", "snips_ad", "snips_au"]
         .into_iter()
         .map(|name| master_object_exists(conn, "trigger", name))
@@ -124,14 +92,12 @@ fn ensure_aux(conn: &Connection) -> Result<()> {
         .all(|exists| exists);
     let needs_rebuild = !fts_exists || !triggers_complete;
 
-    conn.execute_batch("SAVEPOINT auxiliary")?;
-    let result = (|| -> Result<()> {
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS snips_created_at ON snips (created_at DESC)",
-            [],
-        )?;
-        conn.execute_batch(
-            "
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS snips_created_at ON snips (created_at DESC)",
+        [],
+    )?;
+    conn.execute_batch(
+        "
         CREATE VIRTUAL TABLE IF NOT EXISTS snips_fts USING fts5(
           search_text,
           content='snips',
@@ -151,19 +117,11 @@ fn ensure_aux(conn: &Connection) -> Result<()> {
           INSERT INTO snips_fts(rowid, search_text) VALUES (new.rowid, new.search_text);
         END;
         ",
-        )?;
-        if needs_rebuild {
-            conn.execute("INSERT INTO snips_fts(snips_fts) VALUES('rebuild')", [])?;
-        }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => conn.execute_batch("RELEASE auxiliary").map_err(Into::into),
-        Err(err) => {
-            let _ = conn.execute_batch("ROLLBACK TO auxiliary; RELEASE auxiliary");
-            Err(err)
-        }
+    )?;
+    if needs_rebuild {
+        conn.execute("INSERT INTO snips_fts(snips_fts) VALUES('rebuild')", [])?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -179,9 +137,9 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    fn v2_upgrade_is_atomic_and_preserves_ocr_snapshot() {
+    fn pre_release_schema_is_refused_without_modifying_the_snapshot() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE snips(id TEXT PRIMARY KEY NOT NULL, created_at INTEGER NOT NULL, first_line TEXT NOT NULL, blocks_json TEXT NOT NULL, search_text TEXT NOT NULL, thumb_jpeg BLOB NOT NULL, ocr_s REAL, confidence REAL, ocr_blocks_json TEXT NOT NULL); PRAGMA user_version = 2; INSERT INTO snips VALUES ('id', 1, 'edited', '[]', 'edited', X'', NULL, NULL, '[original]'); CREATE TABLE snips_created_at(conflict TEXT);").unwrap();
+        conn.execute_batch("CREATE TABLE snips(id TEXT PRIMARY KEY NOT NULL, created_at INTEGER NOT NULL, first_line TEXT NOT NULL, blocks_json TEXT NOT NULL, search_text TEXT NOT NULL, thumb_jpeg BLOB NOT NULL, ocr_s REAL, confidence REAL, ocr_blocks_json TEXT NOT NULL); PRAGMA user_version = 2; INSERT INTO snips VALUES ('id', 1, 'edited', '[]', 'edited', X'', NULL, NULL, '[original]');").unwrap();
         assert!(super::migrate(&conn).is_err());
         assert!(
             !super::snips_column_names(&conn)
@@ -193,17 +151,9 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, 2);
-        conn.execute_batch("DROP TABLE snips_created_at").unwrap();
-        super::migrate(&conn).unwrap();
-        let (raw, status, ocr): (Option<String>, String, String) = conn
-            .query_row(
-                "SELECT raw_text, processing_status, ocr_blocks_json FROM snips",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
+        let ocr: String = conn
+            .query_row("SELECT ocr_blocks_json FROM snips", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(raw, None);
-        assert_eq!(status, "ready");
         assert_eq!(ocr, "[original]");
     }
 

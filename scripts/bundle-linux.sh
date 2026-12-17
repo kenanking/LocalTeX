@@ -68,7 +68,7 @@ install_app_tree "$PREFIX"
 install -Dm644 "$ROOT/LICENSE" "$PREFIX/share/licenses/localtex/LICENSE"
 
 ARCHIVE="$OUT/$PORTABLE.tar.gz"
-tar -C "$STAGE" -czf "$ARCHIVE" "$PORTABLE"
+tar -C "$STAGE" -cf - "$PORTABLE" | gzip -9 > "$ARCHIVE"
 echo "localtex: wrote $ARCHIVE"
 
 DEB_ROOT="$STAGE/deb"
@@ -93,7 +93,7 @@ Description: Offline screenshot OCR to TeX and Markdown
 EOF
 
 DEB="$OUT/$PACKAGE.deb"
-dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DEB"
+dpkg-deb -Zxz -z6 --root-owner-group --build "$DEB_ROOT" "$DEB"
 echo "localtex: wrote $DEB"
 
 RUNTIME_VERSION=20251108
@@ -116,7 +116,7 @@ ln -s usr/bin/localtex "$APPDIR/AppRun"
 ln -s usr/share/applications/com.localtex.app.desktop "$APPDIR/com.localtex.app.desktop"
 ln -s usr/share/icons/hicolor/scalable/apps/com.localtex.app.svg "$APPDIR/com.localtex.app.svg"
 ln -s com.localtex.app.svg "$APPDIR/.DirIcon"
-mksquashfs "$APPDIR" "$STAGE/app.squashfs" -noappend -all-root -no-progress -comp zstd
+mksquashfs "$APPDIR" "$STAGE/app.squashfs" -noappend -all-root -no-progress -comp zstd -Xcompression-level 19
 APPIMAGE="$OUT/$PACKAGE.AppImage"
 cat "$RUNTIME" "$STAGE/app.squashfs" > "$APPIMAGE"
 chmod +x "$APPIMAGE"

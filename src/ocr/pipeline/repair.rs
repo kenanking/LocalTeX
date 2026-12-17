@@ -12,14 +12,14 @@ fn fixed_delimiters(s: &str) -> Option<String> {
         ))
         .unwrap()
     });
+    if !size.is_match(s) || s.contains(r"\\") || s.contains(r"\begin") || valid_math(s) {
+        return None;
+    }
     // A symmetric delimiter is also directional when qualified by \left or \right.
     for d in ["|", r"\|", r"\vert", r"\Vert"] {
         if s.matches(&format!(r"\left{d}")).count() > s.matches(&format!(r"\right{d}")).count() {
             return None;
         }
-    }
-    if !size.is_match(s) || s.contains(r"\\") || s.contains(r"\begin") {
-        return None;
     }
     let mut ok = true;
     let mut stack = Vec::new();
@@ -179,7 +179,6 @@ pub(super) fn repair(block: &mut Block) {
     if block.kind == BlockKind::Formula
         && block.text.len() <= 3000
         && block.text.contains('\\')
-        && !valid_math(&block.text)
         && let Some(t) = fixed_delimiters(&block.text)
     {
         block.text = t;

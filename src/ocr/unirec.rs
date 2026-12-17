@@ -35,25 +35,21 @@ pub struct Tokenizer {
 
 impl Tokenizer {
     pub fn load(path: &Path) -> Result<Self> {
-        let raw = std::fs::read_to_string(path)
+        #[derive(serde::Deserialize)]
+        struct Mapping {
+            vocab_size: usize,
+            id_to_token: std::collections::HashMap<usize, String>,
+        }
+
+        let raw = std::fs::read(path)
             .with_context(|| format!("read tokenizer mapping {}", path.display()))?;
-        let v: serde_json::Value = serde_json::from_str(&raw)?;
-        let vocab_size = v
-            .get("vocab_size")
-            .and_then(|x| x.as_u64())
-            .ok_or_else(|| anyhow!("missing vocab_size"))? as usize;
-        let map = v
-            .get("id_to_token")
-            .and_then(|x| x.as_object())
-            .ok_or_else(|| anyhow!("missing id_to_token"))?;
-        let mut id_to_token = vec![None; vocab_size];
-        for (k, val) in map {
-            let id: usize = k.parse().with_context(|| format!("bad token id {}", k))?;
-            let tok = val.as_str().unwrap_or("").to_string();
-            if id >= id_to_token.len() {
-                id_to_token.resize(id + 1, None);
-            }
-            id_to_token[id] = Some(tok);
+        let mapping: Mapping = serde_json::from_slice(&raw)?;
+        let mut id_to_token = vec![None; mapping.vocab_size];
+        for (id, token) in mapping.id_to_token {
+            let slot = id_to_token
+                .get_mut(id)
+                .with_context(|| format!("token id {id} outside vocabulary"))?;
+            *slot = Some(token);
         }
         let name_tokens = id_to_token
             .iter()
