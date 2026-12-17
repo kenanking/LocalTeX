@@ -68,6 +68,51 @@ var
   LaunchCheck: TNewCheckBox;
   LaunchCheckLabel: TNewStaticText;
   UninstallWipeCheck: TNewCheckBox;
+  ReopenAfterUpdate: Boolean;
+
+function OpenProcess(Access: Cardinal; Inherit: Boolean; ProcessId: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall setuponly';
+function WaitForSingleObject(Handle: THandle; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall setuponly';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  AppPid: Integer;
+  ProcessHandle: THandle;
+begin
+  Result := '';
+  AppPid := StrToIntDef(ExpandConstant('{param:LOCALTEXUPDATE|0}'), 0);
+  if not WizardSilent or (AppPid <= 0) then
+    Exit;
+  { SYNCHRONIZE only. LocalTeX may have already exited while Setup unpacked. }
+  ProcessHandle := OpenProcess($00100000, False, AppPid);
+  if ProcessHandle <> 0 then
+  begin
+    try
+      if WaitForSingleObject(ProcessHandle, 30000) <> 0 then
+      begin
+        Result := 'LocalTeX is still running. Close it and retry the update.';
+        Exit;
+      end;
+    finally
+      CloseHandle(ProcessHandle);
+    end;
+  end;
+  ReopenAfterUpdate := FileExists(ExpandConstant('{app}\localtex.exe'));
+end;
+
+procedure DeinitializeSetup();
+var
+  ResultCode: Integer;
+begin
+  { On rollback the previous executable reads the pending version and offers retry. }
+  if ReopenAfterUpdate and FileExists(ExpandConstant('{app}\localtex.exe')) then
+    if not ExecAsOriginalUser(ExpandConstant('{app}\localtex.exe'), '',
+        ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode) then
+      Log(Format('Could not reopen LocalTeX (error %d)', [ResultCode]));
+end;
 
 procedure HideNativeCheckList(List: TNewCheckListBox);
 begin

@@ -37,9 +37,11 @@ Check [Releases](https://github.com/kenanking/LocalTeX/releases) for available b
 
 Download the screenshot model (226 MB) from the home screen. The drawing board offers the handwriting model separately (20.2 MB). **Settings → System** lets you pause, resume, and check for model updates. LocalTeX reuses compatible installed models and recognizes content offline. For an offline setup, [preload the models](docs/development.md#models).
 
+Use **Settings → About → Check for updates** to download a verified application update. On an installed Windows copy, choose **Restart and install** when you're ready. Debian packages open in the system installer. For a portable copy, open the download location, quit LocalTeX and extract the archive. If your version has no About tab, upgrade once from [Releases](https://github.com/kenanking/LocalTeX/releases).
+
 ## Feedback
 
-[Open an issue](https://github.com/kenanking/LocalTeX/issues) with your OS, the version shown in **Settings → System**, and steps to reproduce. For OCR issues, include an image you are comfortable sharing and the expected result.
+[Open an issue](https://github.com/kenanking/LocalTeX/issues) with your OS, the version shown in **Settings → About**, and steps to reproduce. For OCR issues, include an image you are comfortable sharing and the expected result.
 
 ## For developers
 

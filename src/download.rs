@@ -176,7 +176,10 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 pub fn file_hash(path: &Path) -> Result<String> {
-    let mut reader = File::open(path)?;
+    hash_file(&mut File::open(path)?)
+}
+
+pub fn hash_file(reader: &mut File) -> Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
     loop {

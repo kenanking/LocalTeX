@@ -32,6 +32,7 @@ mod store;
 mod sysmon;
 mod table;
 mod ui;
+mod update;
 
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
@@ -127,6 +128,7 @@ fn run(mut seat: instance::Seat) {
                     state.open_main(true, cx);
                 }
                 state.start_model_inspect(cx);
+                state.restore_update(cx);
                 state.bootstrap_store(startup_mode == StartupMode::Interactive, cx);
             });
 

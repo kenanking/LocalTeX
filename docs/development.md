@@ -99,6 +99,23 @@ Both scripts build the release binary and write application-only packages to `di
 
 For an older portable installation, keep its `models/` or `share/localtex/models/` directory until the new app has imported the weights. The Debian pre-install script preserves old package-owned weights in `/var/lib/localtex/models` before dpkg removes them.
 
+### Application updates
+
+**Settings → About** checks the latest stable GitHub release on request. LocalTeX selects the installer for a registered Windows installation, the DEB for a dpkg installation, or a portable archive elsewhere. The `updates/` directory under the app data directory holds pending downloads. Startup checks this cache locally. A new process confirms the version after installation.
+
+The publish job signs the exact bytes of `SHA256SUMS` with the Ed25519 private key in the Actions secret `LOCALTEX_UPDATE_SIGNING_KEY` (PKCS#8 PEM). It verifies the detached signature against [the public key](../resources/update-key.der) before publishing `SHA256SUMS.sig`. Keep the private key out of the repository and use the same key across releases. Changing the embedded key breaks the update path for installed clients that trust the previous key.
+
+To verify the signature from a checkout, place both files in the repository root and run
+
+```sh
+openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey resources/update-key.der \
+  -in SHA256SUMS -sigfile SHA256SUMS.sig
+```
+
+The client also matches the exact versioned filename and GitHub asset digest to the signed checksum and rechecks the file before handoff. Exercise upgrades using isolated app data and a separate test signing key.
+
+### Release workflow
+
 The [Check workflow](../.github/workflows/check.yml) runs formatting, tests, and Clippy on Windows and Ubuntu 24.04 for pull requests and pushes to `main`. It can also be run manually; newer runs on the same ref cancel older checks.
 
 To publish an application release, update the version in `Cargo.toml` and `Cargo.lock`, push to `main`, and wait for Check to pass before pushing a matching `v*` tag. The [release workflow](../.github/workflows/release.yml) requires a successful Check run for that exact commit, then builds and uploads the application packages without repeating tests or Clippy. If Check is pending or failed, Release stops before building; rerun Release after Check passes. Check [Releases](https://github.com/kenanking/LocalTeX/releases) for available downloads.

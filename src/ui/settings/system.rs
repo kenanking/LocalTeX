@@ -120,26 +120,6 @@ pub(super) fn system_page(
             rows.push(wipe_library_row(settings, snip_count));
             rows
         }))
-        .child({
-            let commit = env!("LOCALTEX_GIT_COMMIT");
-            let label = if commit.is_empty() {
-                t("settings.git_unavailable")
-            } else {
-                commit[..12.min(commit.len())].to_string()
-            };
-            div()
-                .id("app-version")
-                .px_1()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .whitespace_nowrap()
-                .tooltip(Tooltip::text(if commit.is_empty() {
-                    t("settings.git_unavailable_tip")
-                } else {
-                    commit.to_string()
-                }))
-                .child(format!("LocalTeX {} · {label}", env!("CARGO_PKG_VERSION")))
-        })
 }
 
 pub(super) fn model_group(

@@ -14,6 +14,7 @@ use crate::keymap::ShortcutId;
 use crate::prefs::Prefs;
 use crate::state::AppState;
 
+mod about;
 mod formatting;
 mod general;
 mod language;
@@ -34,9 +35,10 @@ pub enum SettingsTab {
     Formatting,
     Shortcuts,
     System,
+    About,
 }
 
-const TABS: [(&str, &str, SettingsTab); 4] = [
+const TABS: [(&str, &str, SettingsTab); 5] = [
     ("set-general", "settings.tab.general", SettingsTab::General),
     (
         "set-formatting",
@@ -49,6 +51,7 @@ const TABS: [(&str, &str, SettingsTab); 4] = [
         SettingsTab::Shortcuts,
     ),
     ("set-system", "settings.tab.system", SettingsTab::System),
+    ("set-about", "settings.tab.about", SettingsTab::About),
 ];
 
 pub struct SettingsPane {
@@ -56,6 +59,7 @@ pub struct SettingsPane {
     tab: SettingsTab,
     tab_focus: [FocusHandle; TABS.len()],
     models_expanded: bool,
+    notes_expanded: Option<bool>,
     language_open: bool,
     language_index: usize,
     language_focus: FocusHandle,
@@ -77,6 +81,7 @@ impl SettingsPane {
             tab: SettingsTab::General,
             tab_focus: std::array::from_fn(|_| cx.focus_handle()),
             models_expanded: false,
+            notes_expanded: None,
             language_open: false,
             language_index: 0,
             language_focus: cx.focus_handle().tab_index(0),
@@ -94,6 +99,10 @@ impl SettingsPane {
 
     pub fn listening(&self) -> Option<ShortcutId> {
         self.listen
+    }
+
+    pub(super) fn showing_about(&self) -> bool {
+        self.tab == SettingsTab::About
     }
 
     pub fn set_listen(&mut self, id: Option<ShortcutId>) {
@@ -197,10 +206,10 @@ impl SettingsPane {
     pub fn view(
         &mut self,
         state: Entity<AppState>,
+        has_ink: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let _ = window;
         self.visible = true;
         if self.tab == SettingsTab::System {
             self.kick_sysmon(cx);
@@ -349,6 +358,16 @@ impl SettingsPane {
                                             &prefs,
                                             listen,
                                             on_listen.clone(),
+                                        ))
+                                    })
+                                    .when(tab == SettingsTab::About, |d| {
+                                        d.child(about::page(
+                                            entity.clone(),
+                                            state.clone(),
+                                            self.notes_expanded,
+                                            has_ink,
+                                            window,
+                                            cx,
                                         ))
                                     })
                                     .when(tab == SettingsTab::System, |d| {

@@ -29,6 +29,7 @@ mod runtime;
 mod search;
 mod session;
 mod toast;
+mod updates;
 
 pub use intake::{IntakeBatch, IntakeCounts, IntakeWork, classify_image_paths};
 
@@ -88,6 +89,7 @@ pub struct AppState {
     capture_after_bootstrap: bool,
     engine: Option<Arc<Engine>>,
     pub models: Models,
+    pub updater: crate::update::Updater,
     engine_release_task: Option<gpui::Task<()>>,
     hidden_media_release_task: Option<gpui::Task<()>>,
     persistence: PersistenceState,
@@ -117,6 +119,7 @@ impl AppState {
             capture_after_bootstrap: false,
             engine: None,
             models: Models::default(),
+            updater: crate::update::Updater::default(),
             engine_release_task: None,
             hidden_media_release_task: None,
             persistence: PersistenceState::Loading,
@@ -322,6 +325,10 @@ impl AppState {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        self.quit_after_save(None, cx);
+    }
+
+    fn quit_after_save(&mut self, update: Option<crate::update::Update>, cx: &mut Context<Self>) {
         if matches!(self.persistence, PersistenceState::ShuttingDown) {
             return;
         }
@@ -332,6 +339,8 @@ impl AppState {
         let previous = self.persistence.clone();
         let prefs_writer = self.prefs_writer.clone();
         self.persistence = PersistenceState::ShuttingDown;
+        let installing = update.is_some();
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
@@ -340,6 +349,11 @@ impl AppState {
                     }
                     if let Some(prefs) = &prefs_writer {
                         prefs.flush_timeout(Duration::from_secs(30))?;
+                    }
+                    if let Some(update) = update {
+                        // Keep the writers alive if the verified installer cannot start.
+                        update.handoff()?;
+                        return Ok(());
                     }
                     if let Some(writer) = writer {
                         writer.shutdown()?;
@@ -355,7 +369,11 @@ impl AppState {
                 let _ = this.update(cx, |this, cx| {
                     this.persistence = previous;
                     this.resume_pending_work(cx);
-                    this.flash_error(t("err.save_before_quit"), cx);
+                    if installing {
+                        this.update_handoff_failed(&err, cx);
+                    } else {
+                        this.flash_error(t("err.save_before_quit"), cx);
+                    }
                 });
                 return;
             }
@@ -484,6 +502,7 @@ impl AppState {
                     visible: true,
                 };
                 state.boot_selected(cx);
+                state.show_update_result(cx);
             });
             cx.update(|cx| {
                 if activate && let Err(err) = crate::desktop::focus_new_main(handle, cx) {

@@ -117,8 +117,11 @@ impl MainWindow {
         let draw_focus = cx.focus_handle().tab_stop(true);
         window.focus(&snip_list_focus, cx);
         cx.on_focus_lost(window, |this, window, cx| {
-            if matches!(this.view, View::Library) {
-                window.focus(&this.snip_list_focus, cx);
+            // A focused download button can disappear when the transfer finishes.
+            match this.view {
+                View::Library => window.focus(&this.snip_list_focus, cx),
+                View::Draw => window.focus(&this.draw_focus, cx),
+                View::Settings => window.focus(&this.settings.read(cx).focus.clone(), cx),
             }
         })
         .detach();
@@ -459,6 +462,10 @@ impl MainWindow {
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_settings(window, cx);
+    }
+
+    pub(crate) fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab(SettingsTab::About, window, cx);
     }
 
     pub(super) fn open_tab(
@@ -938,15 +945,18 @@ impl gpui::Render for MainWindow {
                         if self.state.read(cx).models.available(Pack::Ink) {
                             d.child(self.render_draw(cx))
                         } else {
-                            d.child(self.model_prompt(Pack::Ink, workspace_h < 384., cx))
+                            d.track_focus(&self.draw_focus).child(self.model_prompt(
+                                Pack::Ink,
+                                workspace_h < 384.,
+                                cx,
+                            ))
                         }
                     })
                     .when(matches!(view, View::Settings), |d| {
                         let state = self.state.clone();
-                        d.flex_col().child(
-                            self.settings
-                                .update(cx, |pane, cx| pane.view(state, window, cx)),
-                        )
+                        d.flex_col().child(self.settings.update(cx, |pane, cx| {
+                            pane.view(state, self.board.has_ink(), window, cx)
+                        }))
                     }),
             )
             .child(self.render_footer(status_kind, status_label, cx))

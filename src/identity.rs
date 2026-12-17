@@ -54,7 +54,12 @@ pub fn legacy_model_dirs() -> Vec<PathBuf> {
         }
     }
     #[cfg(target_os = "windows")]
-    roots.extend(installed_models_dirs());
+    {
+        roots.extend(installed_dirs().into_iter().map(|dir| dir.join("models")));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            roots.push(PathBuf::from(local).join("Programs/LocalTeX/models"));
+        }
+    }
     roots
 }
 
@@ -74,7 +79,7 @@ fn data_local_dir() -> PathBuf {
 }
 
 #[cfg(target_os = "windows")]
-fn installed_models_dirs() -> Vec<PathBuf> {
+pub fn installed_dirs() -> Vec<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::*;
@@ -126,18 +131,13 @@ fn installed_models_dirs() -> Vec<PathBuf> {
                             .position(|unit| *unit == 0)
                             .unwrap_or(value.len());
                         if end > 0 {
-                            paths.push(
-                                PathBuf::from(OsString::from_wide(&value[..end])).join("models"),
-                            );
+                            paths.push(PathBuf::from(OsString::from_wide(&value[..end])));
                         }
                     }
                 }
                 let _ = RegCloseKey(key);
             }
         }
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        paths.push(PathBuf::from(local).join("Programs/LocalTeX/models"));
     }
     paths
 }

@@ -11,11 +11,13 @@ use super::main_window::{MainWindow, View};
 use super::theme;
 use super::widgets::{IconKind, icon_btn, status_dot};
 use crate::doc::DocStatus;
+use crate::download::Phase;
 use crate::i18n::t;
 use crate::keymap::{self, ShortcutId};
 use crate::ocr::EngineStatus;
 use crate::ocr::packs::Pack;
 use crate::state::AppState;
+use crate::update::Status;
 
 pub(crate) const CAPTION_H: f32 = 32.0;
 pub(crate) const TOOLBAR_H: f32 = 44.0;
@@ -364,41 +366,78 @@ impl MainWindow {
         status_label: String,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        use theme::StatusKind;
         let state = self.state.read(cx);
         let drawing = matches!(self.view, View::Draw);
         let current = if drawing { Pack::Ink } else { Pack::Screen };
         let phase = state.models.job(current).transfer.phase;
-        let (status_kind, status_label) = if !matches!(
-            status_kind,
-            theme::StatusKind::Error | theme::StatusKind::Busy
-        ) && phase != crate::download::Phase::Idle
-        {
-            (
-                if phase.busy() {
-                    theme::StatusKind::Busy
+        let (status_kind, status_label) =
+            if !matches!(status_kind, StatusKind::Error | StatusKind::Busy) && phase != Phase::Idle
+            {
+                (
+                    transfer_status(phase),
+                    format!(
+                        "{} · {}",
+                        super::transfers::model_name(current),
+                        super::transfers::phase_label(phase)
+                    ),
+                )
+            } else if drawing && !state.is_bootstrapping() && state.error_message().is_none() {
+                if state.models.available(Pack::Ink) {
+                    ready_library_status(state.is_ram_only())
                 } else {
-                    theme::StatusKind::Idle
-                },
-                format!(
-                    "{} · {}",
-                    super::transfers::model_name(current),
-                    super::transfers::phase_label(phase)
-                ),
-            )
-        } else if drawing && !state.is_bootstrapping() && state.error_message().is_none() {
-            if state.models.available(Pack::Ink) {
-                ready_library_status(state.is_ram_only())
+                    (theme::StatusKind::Idle, t("model.need_ink"))
+                }
             } else {
-                (theme::StatusKind::Idle, t("model.need_ink"))
-            }
-        } else {
-            (status_kind, status_label)
-        };
+                (status_kind, status_label)
+            };
         let model = Pack::ALL.into_iter().find(|&p| {
             state.models.job(p).transfer.phase.busy()
                 && (p != current
                     || (matches!(self.view, View::Library) && state.models.available(p)))
         });
+        let about = matches!(self.view, View::Settings) && self.settings.read(cx).showing_about();
+        let updater = &state.updater;
+        let update_status = match updater.status {
+            Status::Ready
+                if about && let Some(block) = state.update_blocker(self.board.has_ink()) =>
+            {
+                let key = if block == "update.wait_models" {
+                    "update.footer_wait"
+                } else {
+                    "update.footer_saved"
+                };
+                Some((StatusKind::Busy, t(key)))
+            }
+            Status::Ready => Some((StatusKind::Ready, t("update.footer_ready"))),
+            Status::InstallFailed => Some((StatusKind::Error, t("transfer.install_failed"))),
+            Status::CheckFailed(_) if about => Some((StatusKind::Error, t("update.failed"))),
+            Status::Checking if about => Some((StatusKind::Busy, t("update.checking"))),
+            Status::Installing if about => Some((StatusKind::Busy, t("transfer.verifying"))),
+            Status::Available if updater.transfer.phase != Phase::Idle => {
+                let phase = updater.transfer.phase;
+                let mut label = format!(
+                    "{} · {}",
+                    t("update.footer"),
+                    super::transfers::phase_label(phase)
+                );
+                if updater.transfer.received > 0 {
+                    label.push(' ');
+                    label.push_str(&super::transfers::percent(
+                        updater.transfer.received,
+                        updater.target.as_ref().unwrap().size,
+                    ));
+                }
+                Some((transfer_status(phase), label))
+            }
+            _ => None,
+        };
+        let (status_kind, status_label) = if about && state.error_message().is_none() {
+            update_status.clone().unwrap_or((status_kind, status_label))
+        } else {
+            (status_kind, status_label)
+        };
+        let open_update = cx.entity();
         let main = cx.entity();
         div()
             .flex()
@@ -437,6 +476,23 @@ impl MainWindow {
                     },
                 ))
             })
+            .when_some(update_status.filter(|_| !about), |d, (_, label)| {
+                d.child(super::transfers::link(
+                    "update-status",
+                    label,
+                    move |window, cx| {
+                        open_update.update(cx, |this, cx| this.open_about(window, cx));
+                    },
+                ))
+            })
+    }
+}
+
+fn transfer_status(phase: Phase) -> theme::StatusKind {
+    match phase {
+        Phase::Failed(_) => theme::StatusKind::Error,
+        Phase::Paused | Phase::Idle => theme::StatusKind::Idle,
+        _ => theme::StatusKind::Busy,
     }
 }
 

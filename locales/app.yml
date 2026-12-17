@@ -181,9 +181,6 @@ settings.files_missing:
 settings.version_unavailable:
   en: Version unavailable
   zh-CN: 无法读取版本
-settings.git_unavailable:
-  en: Git unavailable
-  zh-CN: Git 不可用
 settings.git_unavailable_tip:
   en: Build has no Git commit metadata.
   zh-CN: 该构建没有 Git 提交信息。
@@ -897,3 +894,157 @@ transfer.progress_saved:
 transfer.background:
   en: "You can leave this page. The download continues in the background."
   zh-CN: "可以离开此页，下载会在后台继续。"
+
+settings.tab.about:
+  en: "About"
+  zh-CN: "关于"
+update.version:
+  en: "Version"
+  zh-CN: "版本"
+update.title:
+  en: "App updates"
+  zh-CN: "应用更新"
+update.intro:
+  en: "You decide when to install the download."
+  zh-CN: "下载完成后，由你决定何时安装。"
+update.check:
+  en: "Check for updates"
+  zh-CN: "检查更新"
+update.checking:
+  en: "Checking for updates…"
+  zh-CN: "正在检查更新…"
+update.recheck:
+  en: "Check again"
+  zh-CN: "重新检查"
+update.current:
+  en: "LocalTeX is up to date"
+  zh-CN: "已是最新版本"
+update.no_newer:
+  en: "No newer stable release is available."
+  zh-CN: "目前没有更新的正式版本。"
+update.failed:
+  en: "Couldn’t check for updates"
+  zh-CN: "无法检查更新"
+update.no_package:
+  en: "No compatible package was found for this installation."
+  zh-CN: "没有找到与当前安装方式匹配的更新包。"
+update.untrusted:
+  en: "The release signature or checksum is invalid. Installation is blocked."
+  zh-CN: "发布签名或摘要未通过校验，已阻止安装。"
+update.found:
+  en: "LocalTeX %{version} is available"
+  zh-CN: "发现新版本 %{version}"
+update.package_setup:
+  en: "Windows installer"
+  zh-CN: "Windows 安装包"
+update.package_zip:
+  en: "Portable ZIP"
+  zh-CN: "Windows 便携包"
+update.package_deb:
+  en: "Debian package"
+  zh-CN: "Linux 安装包"
+update.package_tar:
+  en: "Portable tar.gz"
+  zh-CN: "Linux 便携包"
+update.light:
+  en: "App only"
+  zh-CN: "不含模型"
+update.download:
+  en: "Download update"
+  zh-CN: "下载更新"
+update.downloading:
+  en: "Downloading %{version}"
+  zh-CN: "正在下载 %{version}"
+update.keep_working:
+  en: "Keep working. LocalTeX won’t restart automatically."
+  zh-CN: "可继续使用 LocalTeX，下载后不会自动重启。"
+update.ready:
+  en: "%{version} is ready"
+  zh-CN: "%{version} 已就绪"
+update.downloaded:
+  en: "%{version} downloaded"
+  zh-CN: "%{version} 更新包已下载"
+update.restart_hint:
+  en: "Your history, settings and models will be kept."
+  zh-CN: "只重启 LocalTeX，保留记录、设置和模型。"
+update.extract_hint:
+  en: "Quit LocalTeX, then extract the archive. Keep your models folder."
+  zh-CN: "退出 LocalTeX 后解压，请保留原有模型目录。"
+update.deb_hint:
+  en: "Use the system installer, then reopen LocalTeX."
+  zh-CN: "交给系统安装器确认，安装后重新打开 LocalTeX。"
+update.later:
+  en: "Later"
+  zh-CN: "稍后"
+update.install:
+  en: "Restart and install"
+  zh-CN: "重启并安装"
+update.open_dir:
+  en: "Show download"
+  zh-CN: "打开下载位置"
+update.open_deb:
+  en: "Open installer"
+  zh-CN: "打开安装器"
+update.retry:
+  en: "Retry install"
+  zh-CN: "重试安装"
+update.finish_failed:
+  en: "Still running %{version}. Close programs using LocalTeX files and retry."
+  zh-CN: "仍在使用 %{version}。关闭占用安装文件的程序后重试。"
+update.saving:
+  en: "Saving your work and verifying the installer…"
+  zh-CN: "正在保存工作并校验安装包…"
+update.handoff:
+  en: "Checking the file before opening it."
+  zh-CN: "打开前会再次确认文件完整。"
+update.done:
+  en: "Updated to %{version}"
+  zh-CN: "已更新至 %{version}"
+update.kept:
+  en: "Your history, settings and installed models are still here."
+  zh-CN: "历史记录、设置和已安装的模型均已保留。"
+update.notes:
+  en: "What’s new in %{version}"
+  zh-CN: "%{version} 更新说明"
+update.release:
+  en: "Release notes"
+  zh-CN: "版本发布记录"
+update.issue:
+  en: "Report an issue"
+  zh-CN: "反馈问题"
+update.links:
+  en: "Related links"
+  zh-CN: "相关链接"
+update.privacy:
+  en: "Checking for updates never sends your images or OCR results."
+  zh-CN: "检查更新仅获取发布信息，截图和识别内容保留在本机。"
+update.go_system:
+  en: "Go to System ›"
+  zh-CN: "前往系统 ›"
+update.wait_models:
+  en: "Pause model downloads or wait for them to finish."
+  zh-CN: "请先暂停模型下载，或等待模型任务完成。"
+update.wait_work:
+  en: "Wait for the current task to finish before restarting."
+  zh-CN: "当前任务完成后即可重启安装。"
+update.save_ink:
+  en: "Recognize or clear your drawing before restarting."
+  zh-CN: "手写板还有未保存的笔迹，请先识别或清空。"
+update.storage:
+  en: "Saving is unavailable. Back up your work before installing manually."
+  zh-CN: "本次无法保存，请先备份当前内容，再手动安装。"
+update.footer_ready:
+  en: "Update ready"
+  zh-CN: "更新已就绪"
+update.footer_wait:
+  en: "Waiting for model tasks"
+  zh-CN: "等待模型任务结束"
+update.footer_saved:
+  en: "Update downloaded"
+  zh-CN: "更新包已下载"
+update.footer:
+  en: "App update"
+  zh-CN: "应用更新"
+update.offline:
+  en: "Couldn’t reach the release service. Check your connection and retry."
+  zh-CN: "暂时无法连接更新服务，请检查网络后重试。"

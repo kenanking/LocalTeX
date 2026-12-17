@@ -43,6 +43,8 @@ rust-i18n = "4"
 async-channel = "2"
 ureq = { version = "3.4", default-features = false, features = ["rustls"] }
 sha2 = "0.11"
+ring = "0.17"
+semver = "1"
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
 

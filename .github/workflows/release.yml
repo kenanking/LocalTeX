@@ -168,6 +168,16 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
 
+      - name: Sign and verify update checksums
+        env:
+          UPDATE_KEY: ${{ secrets.LOCALTEX_UPDATE_SIGNING_KEY }}
+        run: |
+          test -n "$UPDATE_KEY" || { echo "::error::Missing LOCALTEX_UPDATE_SIGNING_KEY"; exit 1; }
+          printf '%s\n' "$UPDATE_KEY" | openssl pkeyutl -sign -rawin -inkey /dev/stdin \
+            -in artifacts/SHA256SUMS -out artifacts/SHA256SUMS.sig
+          openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey resources/update-key.der \
+            -in artifacts/SHA256SUMS -sigfile artifacts/SHA256SUMS.sig
+
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.version.outputs.tag }}

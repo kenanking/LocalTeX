@@ -265,19 +265,20 @@ impl PrefsWriter {
         let thread = std::thread::Builder::new()
             .name("localtex-prefs-writer".into())
             .spawn(move || {
-                let mut failure = None;
+                let mut unsaved = None;
                 while let Ok(command) = rx.recv() {
                     match command {
                         PrefsCommand::Save(prefs) => {
-                            failure = prefs.save().err().map(|err| {
+                            unsaved = prefs.save().err().map(|err| {
                                 eprintln!("{APP_SLUG}: save prefs: {err:#}");
-                                format!("{err:#}")
+                                prefs
                             });
                         }
                         PrefsCommand::Flush(reply) => {
-                            let result = failure
-                                .as_ref()
-                                .map_or(Ok(()), |err| Err(anyhow::anyhow!("{err}")));
+                            let result = unsaved.as_ref().map_or(Ok(()), Prefs::save);
+                            if result.is_ok() {
+                                unsaved = None;
+                            }
                             let _ = reply.send(result);
                         }
                         PrefsCommand::Shutdown(reply) => {
@@ -366,6 +367,33 @@ fn prefs_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a new absolute LOCALTEX_TEST_ROOT"]
+    fn flush_retries_unsaved_preferences_before_an_update() {
+        let root = PathBuf::from(std::env::var_os("LOCALTEX_TEST_ROOT").unwrap());
+        assert!(root.is_absolute());
+        fs::create_dir(&root).unwrap();
+        let temp = prefs_path().with_extension("json.tmp");
+        assert!(temp.starts_with(&root));
+        fs::create_dir_all(&temp).unwrap();
+        let writer = PrefsWriter::start().unwrap();
+        let timeout = std::time::Duration::from_secs(5);
+        writer
+            .save(Prefs {
+                autocopy: false,
+                ..Prefs::default()
+            })
+            .unwrap();
+        assert!(writer.flush_timeout(timeout).is_err());
+        fs::remove_dir(temp).unwrap();
+        writer.flush_timeout(timeout).unwrap();
+        writer.shutdown().unwrap();
+        assert!(!Prefs::load().autocopy);
+        fs::remove_file(prefs_path()).unwrap();
+        fs::remove_dir(identity::config_dir()).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn default_wraps_match_mathpix_common() {
