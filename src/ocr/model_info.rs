@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::packs::{Installed, Pack};
 use super::{
     INK_FILES, OPENDOC_FILES, handwriting_dir, metadata_mismatch, opendoc_dir, pack_present,
 };
@@ -76,10 +77,22 @@ pub(crate) struct PackReport {
     pub(super) detail: Option<String>,
 }
 
+impl PackReport {
+    fn verified(id: String) -> Self {
+        Self {
+            state: ModelRuntimeState::Verified,
+            pack_id: Some(id),
+            detail: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ModelInfo {
     pub source: &'static str,
     dir: PathBuf,
+    pub(super) ink_dir: PathBuf,
+    pub bytes: [u64; 2],
     opendoc_pack: Option<String>,
     handwriting_pack: Option<String>,
     manifest: ModelManifestState,
@@ -129,6 +142,8 @@ impl ModelInfo {
             startup_runtime(handwriting_available, handwriting_pack.is_some());
         Self {
             source: "Specified directory",
+            ink_dir: dir.clone(),
+            bytes: [0; 2],
             dir,
             opendoc_pack,
             handwriting_pack,
@@ -144,8 +159,51 @@ impl ModelInfo {
         }
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
+    pub fn root(&self, pack: Pack) -> &Path {
+        match pack {
+            Pack::Screen => &self.dir,
+            Pack::Ink => &self.ink_dir,
+        }
+    }
+
+    pub fn available(&self, pack: Pack) -> bool {
+        match pack {
+            Pack::Screen => self.opendoc_available(),
+            Pack::Ink => self.handwriting_available(),
+        }
+    }
+
+    pub fn pack_id(&self, pack: Pack) -> Option<&str> {
+        match pack {
+            Pack::Screen => self.opendoc_pack(),
+            Pack::Ink => self.handwriting_pack(),
+        }
+    }
+
+    pub fn select(&mut self, pack: Pack, installed: Option<Installed>) {
+        if installed.is_some() {
+            // Managed packs were verified against the embedded catalog or their own receipt.
+            self.manifest = ModelManifestState::Loaded;
+        }
+        self.bytes[pack as usize] = installed.as_ref().map_or(0, |p| p.bytes);
+        match pack {
+            Pack::Screen => {
+                self.opendoc_available = installed.is_some();
+                if let Some(item) = installed {
+                    self.dir = item.root;
+                    self.opendoc_pack = Some(item.id.clone());
+                    self.set_opendoc_metadata(PackReport::verified(item.id));
+                }
+            }
+            Pack::Ink => {
+                self.handwriting_available = installed.is_some();
+                if let Some(item) = installed {
+                    self.ink_dir = item.root;
+                    self.handwriting_pack = Some(item.id.clone());
+                    self.set_handwriting_metadata(PackReport::verified(item.id));
+                }
+            }
+        }
     }
 
     pub fn opendoc_pack(&self) -> Option<&str> {

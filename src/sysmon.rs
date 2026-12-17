@@ -270,7 +270,7 @@ fn self_rss() -> Option<u64> {
 }
 
 #[cfg(target_os = "linux")]
-fn drive_stats(path: &Path) -> (Option<u64>, Option<u64>) {
+pub(crate) fn drive_stats(path: &Path) -> (Option<u64>, Option<u64>) {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return (None, None);
@@ -284,7 +284,7 @@ fn drive_stats(path: &Path) -> (Option<u64>, Option<u64>) {
 }
 
 #[cfg(target_os = "windows")]
-fn drive_stats(path: &Path) -> (Option<u64>, Option<u64>) {
+pub(crate) fn drive_stats(path: &Path) -> (Option<u64>, Option<u64>) {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::core::PCWSTR;
@@ -305,7 +305,7 @@ fn drive_stats(path: &Path) -> (Option<u64>, Option<u64>) {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn drive_stats(_path: &Path) -> (Option<u64>, Option<u64>) {
+pub(crate) fn drive_stats(_path: &Path) -> (Option<u64>, Option<u64>) {
     (None, None)
 }
 

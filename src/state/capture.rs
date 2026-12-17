@@ -53,7 +53,7 @@ impl AppState {
             self.capture_after_bootstrap = true;
             return;
         }
-        if self.capture.is_grabbing() {
+        if self.capture.is_grabbing() || !self.require_screen_model(cx) {
             return;
         }
         self.capture.set(Capture::Grabbing);
@@ -125,7 +125,7 @@ impl AppState {
         if self.is_bootstrapping() || self.is_shutting_down() {
             return;
         }
-        if self.is_capturing() {
+        if self.is_capturing() || !self.require_screen_model(cx) {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -150,7 +150,8 @@ impl AppState {
         if self.is_bootstrapping() || self.is_shutting_down() {
             return;
         }
-        if self.is_capturing() || self.capture.clipboard_loading() {
+        if self.is_capturing() || self.capture.clipboard_loading() || !self.require_screen_model(cx)
+        {
             return;
         }
         #[cfg(target_os = "windows")]

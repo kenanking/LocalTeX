@@ -1,0 +1,25 @@
+[
+  {
+    "id": "opendoc_dynamic_int8_20260903_d8c4e76",
+    "size": 225990687,
+    "sha256": "89ea26345cd8ab84956ad4df9ca6dcfa442d34fd21918631a8b80bc18ed56869",
+    "unpacked": 255625702,
+    "files": {
+      "layout.onnx": "21eb60d0ac5b1f410724d5b0506be767ed22a053d0cf795f4b77548e1a325230",
+      "encoder.onnx": "187a0832ab0059c1fd203544f789e31b8d75bddf52e84c0de2e6e3f13af6b4e6",
+      "decoder.onnx": "8198083d60bc0a322970efabba3a9b10162b23ead7a035d24bb4278b938cf7d7",
+      "unirec_tokenizer_mapping.json": "769c66284765415c022ec213ea7b5e5266824aef5c5ea61d72b9ef087da525cc"
+    }
+  },
+  {
+    "id": "handwriting_e10_20260903_cf27b99",
+    "size": 20248824,
+    "sha256": "ef8872121c4e694e022d08cc2beabf0b1d24503246fe7c5e17bdd2494eefaa56",
+    "unpacked": 23584406,
+    "files": {
+      "encoder.onnx": "d9838e98e6c7580751544b9d14849c13b7c17372a6cb85e031a9bfaddeb7f4c4",
+      "decoder_step.onnx": "cdb5da51b0f8448d672ba2d9a978ff78f6d39a1690feb119907327184d9d189e",
+      "vocab.json": "04eb943751749d1d88312e5b8450f48b70efded4bf92abf3041c49e97a490222"
+    }
+  }
+]

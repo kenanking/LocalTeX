@@ -19,6 +19,7 @@ use crate::doc::{DocStatus, ImageSlot, OcrMeta};
 use crate::export::CopyKind;
 use crate::i18n::t;
 use crate::keymap::{self, ShortcutId};
+use crate::ocr::packs::Pack;
 use crate::preview::DerivedCopyRow;
 use crate::state::AppState;
 
@@ -64,6 +65,9 @@ impl MainWindow {
                             true,
                             move |_, cx| search.update(cx, |field, cx| field.clear(cx)),
                         ));
+                }
+                if !state.models.available(Pack::Screen) {
+                    return self.model_prompt(Pack::Screen, workspace_h < 384., cx);
                 }
                 let capture_chord = keymap::effective(&state.prefs.shortcuts, ShortcutId::Capture)
                     .map(|c| keymap::chips(&c).join("+"));
@@ -151,7 +155,14 @@ impl MainWindow {
         } else {
             0.
         };
-        let max_h = max_strip_h(workspace_h, copy_h, img_w, img_h, copy_pane_w);
+        let show_banner = self.state.read(cx).models.info.is_some()
+            && !self.state.read(cx).models.available(Pack::Screen);
+        let content_h = if show_banner {
+            workspace_h - 64.
+        } else {
+            workspace_h
+        };
+        let max_h = max_strip_h(content_h, copy_h, img_w, img_h, copy_pane_w);
         let strip_h = clamp_strip_h(snap.orig_strip_h, max_h);
         let orig = self.render_orig_strip(
             OrigStripFrame {
@@ -174,6 +185,7 @@ impl MainWindow {
             .flex()
             .flex_col()
             .bg(rgb(theme::BG_RAISED))
+            .when(show_banner, |d| d.child(self.model_banner(cx)))
             .when(failed, |d| {
                 d.child(
                     div()

@@ -40,6 +40,11 @@ latex2mathml = "0.2.3"
 tex2word-math = "1.0.6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rust-i18n = "4"
+async-channel = "2"
+ureq = { version = "3.4", default-features = false, features = ["rustls"] }
+sha2 = "0.11"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 
 [build-dependencies]
 # Host-gated by CARGO_CFG_TARGET_OS in build.rs; no-op on Linux/macOS.

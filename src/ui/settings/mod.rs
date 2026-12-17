@@ -54,6 +54,8 @@ const TABS: [(&str, &str, SettingsTab); 4] = [
 pub struct SettingsPane {
     pub(crate) focus: FocusHandle,
     tab: SettingsTab,
+    tab_focus: [FocusHandle; TABS.len()],
+    models_expanded: bool,
     language_open: bool,
     language_index: usize,
     language_focus: FocusHandle,
@@ -73,6 +75,8 @@ impl SettingsPane {
         Self {
             focus: cx.focus_handle(),
             tab: SettingsTab::General,
+            tab_focus: std::array::from_fn(|_| cx.focus_handle()),
+            models_expanded: false,
             language_open: false,
             language_index: 0,
             language_focus: cx.focus_handle().tab_index(0),
@@ -131,6 +135,14 @@ impl SettingsPane {
     pub fn reset_scroll(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.thumb.borrow_mut().take();
+    }
+
+    pub(super) fn select_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.language_open = false;
+        self.set_listen(None);
+        self.reset_scroll();
+        cx.notify();
     }
 
     pub(crate) fn scroll_thumb(&self) -> Rc<RefCell<Option<ScrollThumbDrag>>> {
@@ -195,7 +207,6 @@ impl SettingsPane {
         }
 
         let prefs = state.read(cx).prefs.clone();
-        let model_info = state.read(cx).model_info();
         let snip_count = state.read(cx).snip_count();
         let tab = self.tab;
         let listen = self.listen;
@@ -203,13 +214,7 @@ impl SettingsPane {
         let on_tab = {
             let entity = entity.clone();
             move |tab, cx: &mut App| {
-                entity.update(cx, |this, cx| {
-                    this.tab = tab;
-                    this.language_open = false;
-                    this.set_listen(None);
-                    this.reset_scroll();
-                    cx.notify();
-                });
+                entity.update(cx, |this, cx| this.select_tab(tab, cx));
             }
         };
         let on_listen = {
@@ -230,11 +235,15 @@ impl SettingsPane {
             .bg(rgb(theme::BG_SUNKEN))
             .border_1()
             .border_color(rgb(theme::BORDER));
-        for (id, label, tab_id) in TABS {
+        for (index, (id, label, tab_id)) in TABS.into_iter().enumerate() {
             let on_tab = on_tab.clone();
-            tabs_row = tabs_row.child(pill_tab(id, t(label), tab == tab_id, move |_, cx| {
-                on_tab(tab_id, cx)
-            }));
+            tabs_row = tabs_row.child(pill_tab(
+                id,
+                t(label),
+                tab == tab_id,
+                &self.tab_focus[index],
+                move |_, cx| on_tab(tab_id, cx),
+            ));
         }
 
         div()
@@ -243,6 +252,32 @@ impl SettingsPane {
             .aria_label(t("settings.aria"))
             .track_focus(&self.focus)
             .tab_stop(false)
+            .on_key_down({
+                let entity = entity.clone();
+                move |event, window, cx| {
+                    let pane = entity.read(cx);
+                    if pane.language_open
+                        || pane.listen.is_some()
+                        || pane.wipe_confirmation_open
+                        || !(pane.focus.is_focused(window)
+                            || pane.tab_focus.iter().any(|f| f.is_focused(window)))
+                    {
+                        return;
+                    }
+                    let index = TABS.iter().position(|t| t.2 == pane.tab).unwrap();
+                    let next = match event.keystroke.key.as_str() {
+                        "left" => (index + TABS.len() - 1) % TABS.len(),
+                        "right" => (index + 1) % TABS.len(),
+                        "home" => 0,
+                        "end" => TABS.len() - 1,
+                        _ => return,
+                    };
+                    let focus = pane.tab_focus[next].clone();
+                    entity.update(cx, |pane, cx| pane.select_tab(TABS[next].2, cx));
+                    window.focus(&focus, cx);
+                    cx.stop_propagation();
+                }
+            })
             .relative()
             .flex_1()
             .min_h_0()
@@ -320,7 +355,12 @@ impl SettingsPane {
                                         d.child(system_page(
                                             entity.clone(),
                                             &self.sys_snap,
-                                            &model_info,
+                                            system::model_group(
+                                                entity.clone(),
+                                                state.clone(),
+                                                self.models_expanded,
+                                                cx,
+                                            ),
                                             snip_count,
                                             state.read(cx).is_ram_only(),
                                         ))

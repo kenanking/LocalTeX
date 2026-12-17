@@ -16,6 +16,8 @@ pub(crate) mod inktex;
 mod layout;
 mod model_info;
 mod onnx_meta;
+pub mod packs;
+use packs::Pack;
 mod pipeline;
 mod text;
 mod unirec;
@@ -34,7 +36,7 @@ pub use pipeline::OcrResult;
 #[derive(Debug, Clone)]
 pub enum EngineStatus {
     Ready,
-    MissingModels { dir: PathBuf },
+    MissingModels,
 }
 
 struct Sessions {
@@ -45,6 +47,7 @@ struct Sessions {
 /// OpenDoc and inktex sessions load on first use.
 pub struct Engine {
     dir: PathBuf,
+    ink_dir: PathBuf,
     model_info: Mutex<ModelInfo>,
     inner: Mutex<Sessions>,
     opendoc_ok: bool,
@@ -54,41 +57,33 @@ pub struct Engine {
 
 impl Engine {
     pub fn load() -> Arc<Self> {
-        let location = crate::identity::models_location();
-        let dir = location.path;
-        let mut model_info = ModelInfo::read(dir.clone());
-        model_info.source = location.source;
-        eprintln!(
-            "{APP_SLUG}: models from {}: {}",
-            location.source,
-            dir.display()
-        );
+        let root = crate::identity::models_dir();
+        let mut info = ModelInfo::read(root.clone());
+        if crate::identity::models_override().is_some() {
+            info.source = "LOCALTEX_MODELS";
+            for pack in Pack::ALL {
+                if info.available(pack) {
+                    info.bytes[pack as usize] = pack.file_bytes(&root);
+                }
+            }
+        } else {
+            info.source = "User data directory";
+            let legacy = crate::identity::legacy_model_dirs();
+            for pack in Pack::ALL {
+                info.select(pack, pack.discover(&root, &legacy));
+            }
+        }
+        let engine = Self::from_info(info);
+        engine.inspect_file_metadata();
+        engine
+    }
+
+    pub fn from_info(model_info: ModelInfo) -> Arc<Self> {
         let opendoc_ok = model_info.opendoc_available();
         let ink_ok = model_info.handwriting_available();
-        if opendoc_ok {
-            eprintln!(
-                "{APP_SLUG}: OpenDoc weights deferred until first snip ({})",
-                opendoc_dir(&dir).display()
-            );
-        } else {
-            eprintln!(
-                "{APP_SLUG}: OpenDoc models missing in {}",
-                opendoc_dir(&dir).display()
-            );
-        }
-        if ink_ok {
-            eprintln!(
-                "{APP_SLUG}: handwriting weights deferred until first drawing ({})",
-                handwriting_dir(&dir).display()
-            );
-        } else {
-            eprintln!(
-                "{APP_SLUG}: handwriting models missing in {}",
-                handwriting_dir(&dir).display()
-            );
-        }
         Arc::new(Self {
-            dir,
+            dir: model_info.root(Pack::Screen).to_owned(),
+            ink_dir: model_info.root(Pack::Ink).to_owned(),
             model_info: Mutex::new(model_info),
             inner: Mutex::new(Sessions {
                 page: None,
@@ -104,9 +99,7 @@ impl Engine {
         if self.opendoc_ok {
             EngineStatus::Ready
         } else {
-            EngineStatus::MissingModels {
-                dir: self.dir.clone(),
-            }
+            EngineStatus::MissingModels
         }
     }
 
@@ -129,7 +122,7 @@ impl Engine {
                 .set_opendoc_metadata(metadata);
         }
         if self.ink_ok {
-            let pack = handwriting_dir(&self.dir);
+            let pack = handwriting_dir(&self.ink_dir);
             let metadata = onnx_meta::inspect_onnx_files(&[
                 (&pack.join(inktex::ENCODER_ONNX), "inktex_encoder"),
                 (&pack.join(inktex::DECODER_ONNX), "inktex_decoder_step"),
@@ -138,6 +131,37 @@ impl Engine {
                 .lock()
                 .expect("model info mutex")
                 .set_handwriting_metadata(metadata);
+        }
+    }
+
+    fn load_pack<T>(
+        &self,
+        pack: Pack,
+        root: &Path,
+        load: impl Fn(&Path) -> Result<T>,
+    ) -> Result<T> {
+        let _guard = packs::SWITCH.lock().expect("model switch");
+        match load(root) {
+            Ok(session) => Ok(session),
+            Err(err) => {
+                if crate::identity::models_override().is_some()
+                    || root != crate::identity::models_dir()
+                {
+                    return Err(err);
+                }
+                let Some(previous) = pack.rollback(root) else {
+                    return Err(err);
+                };
+                eprintln!(
+                    "{APP_SLUG}: restored {} after load failure: {err:#}",
+                    pack.name()
+                );
+                self.model_info
+                    .lock()
+                    .expect("model info mutex")
+                    .select(pack, Some(previous));
+                load(root)
+            }
         }
     }
 
@@ -151,7 +175,7 @@ impl Engine {
         self.usage_generation.fetch_add(1, Ordering::Relaxed);
         let mut guard = self.inner.lock().expect("ocr mutex");
         if guard.page.is_none() {
-            let pipeline = load_pipeline(&self.dir)?;
+            let pipeline = self.load_pack(Pack::Screen, &self.dir, load_pipeline)?;
             self.model_info
                 .lock()
                 .expect("model info mutex")
@@ -175,13 +199,13 @@ impl Engine {
         if !self.ink_ok {
             bail!(
                 "Handwriting models missing in {}",
-                handwriting_dir(&self.dir).display()
+                handwriting_dir(&self.ink_dir).display()
             );
         }
         self.usage_generation.fetch_add(1, Ordering::Relaxed);
         let mut guard = self.inner.lock().expect("ocr mutex");
         if guard.ink.is_none() {
-            let ink = load_ink(&self.dir)?;
+            let ink = self.load_pack(Pack::Ink, &self.ink_dir, load_ink)?;
             self.model_info
                 .lock()
                 .expect("model info mutex")
@@ -512,6 +536,7 @@ mod tests {
         let dir = PathBuf::from("/no/such/localtex-models");
         let engine = Engine {
             model_info: Mutex::new(ModelInfo::read(dir.clone())),
+            ink_dir: dir.clone(),
             dir,
             inner: Mutex::new(Sessions {
                 page: None,
@@ -521,10 +546,7 @@ mod tests {
             ink_ok: false,
             usage_generation: AtomicU64::new(0),
         };
-        assert!(matches!(
-            engine.status(),
-            EngineStatus::MissingModels { .. }
-        ));
+        assert!(matches!(engine.status(), EngineStatus::MissingModels));
         let img = RgbaImage::from_pixel(8, 8, image::Rgba([255, 255, 255, 255]));
         assert!(engine.recognize(&img).is_err());
         let traces = vec![vec![[0.0, 0.0, 0.0], [1.0, 0.0, 1.0]]];

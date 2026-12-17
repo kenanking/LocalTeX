@@ -57,12 +57,6 @@ New-Item -ItemType Directory -Force -Path $Payload | Out-Null
 try {
     Copy-Item $Bin (Join-Path $Payload "localtex.exe")
     Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Payload "LICENSE")
-    $Models = Join-Path $Payload "models"
-    & (Join-Path $Root "scripts\download-models.ps1") $Models
-    if ($LASTEXITCODE -ne 0) { throw "localtex: download-models.ps1 failed" }
-    if (-not (Test-Path (Join-Path $Models "opendoc\layout.onnx"))) {
-        throw "localtex: models missing opendoc/layout.onnx"
-    }
 
     $ZipName = "localtex-$Version-$Target.zip"
     $ZipPath = Join-Path $OutDir $ZipName

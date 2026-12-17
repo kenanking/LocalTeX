@@ -20,7 +20,6 @@ cd LocalTeX
 Install the MSVC Rust toolchain and Visual Studio Build Tools with the C++ desktop workload and Windows SDK. The GPUI build needs the SDK shader compiler (`fxc.exe`); if it is not discovered, set `GPUI_FXC_PATH` to its full path. The [Windows CI setup](../.github/workflows/check.yml) shows the lookup.
 
 ```powershell
-.\scripts\download-models.ps1
 cargo build --profile dev-opt
 .\target\dev-opt\localtex.exe
 ```
@@ -35,7 +34,6 @@ sudo apt-get install clang libclang-dev cmake pkg-config \
   libfontconfig-dev libgbm-dev libegl1-mesa-dev libvulkan-dev \
   libpipewire-0.3-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev
 
-./scripts/download-models.sh
 cargo build --profile dev-opt
 ./target/dev-opt/localtex
 ```
@@ -50,7 +48,7 @@ The footer of Settings → System shows the version from `Cargo.toml` and the bu
 
 ## Models
 
-The download commands above install the two model packs needed by LocalTeX:
+The home screen, drawing board and **Settings → System** download the packs independently. To preload both for offline use, run `.\scripts\download-models.ps1` or `./scripts/download-models.sh` on a connected machine and copy its model directory to the destination.
 
 | Folder | Used for |
 |---|---|
@@ -61,7 +59,11 @@ Weights are downloaded separately and stay outside the executable. They are not 
 
 By default, the download scripts use `%LOCALAPPDATA%\localtex\models` on Windows and `~/.local/share/localtex/models` on Linux. Set `LOCALTEX_MODELS` to use a different model directory. This override takes precedence, so it must point to a valid installation.
 
-Check **Settings → System** for the selected directory and model status. If models are missing or outdated, rerun the downloader. Pack versions and required files are recorded in [`models/manifest.json`](../models/manifest.json); the download scripts handle cache validation.
+LocalTeX leaves an explicit `LOCALTEX_MODELS` directory under your control. Without an override it verifies each user pack and imports matching legacy packs from installed or portable copies. Unavailable storage leaves the originals usable in place. Recognition and startup do not require a network connection.
+
+The app pins transfer sizes and SHA-256 digests for archives and individual files in [`models/downloads.json`](../models/downloads.json). Keep these aligned with [`models/manifest.json`](../models/manifest.json) and both download scripts. **Check model updates** reads the model release at `v0.0.0`, checks the manifest digest and runtime contracts, then selects the exact assets named by the manifest. Reuse of an ID for different weights is invalid.
+
+The ignored `download_and_resume_models` test uses a new absolute `LOCALTEX_TEST_ROOT` with `LOCALTEX_MODELS` unset and downloads both real packs. To inspect the empty home screen on Windows, set `LOCALTEX_TEST_EMPTY=1` for the isolated `interactive_windows_ui` test.
 
 ## Checks
 
@@ -78,7 +80,7 @@ Normal unit tests skip model inference. With weights installed:
 cargo test smoke_if_weights_exist -- --ignored --nocapture --test-threads=1
 ```
 
-For an isolated Windows UI session, set an absolute, disposable `LOCALTEX_TEST_ROOT` and run the ignored `interactive_windows_ui` test. The normal application ignores that test-only override. See [AGENTS.md](../AGENTS.md) for UI verification rules.
+For an isolated Windows UI session, set an absolute, disposable `LOCALTEX_TEST_ROOT` and run the ignored `interactive_windows_ui` test. Set `LOCALTEX_TEST_COMPACT=1` to inspect the minimum window size. The normal application ignores test-only overrides. See [AGENTS.md](../AGENTS.md) for UI verification rules.
 
 ## Packaging and releases
 
@@ -90,12 +92,12 @@ For an isolated Windows UI session, set an absolute, disposable `LOCALTEX_TEST_R
 .\scripts\bundle-windows.ps1
 ```
 
-Both scripts build the release binary, download the models, and write packages to `dist/`:
+Both scripts build the release binary and write application-only packages to `dist/`:
 
 - **Windows:** installer and ZIP. Building the installer requires Inno Setup 7.
 - **Linux:** DEB and tar.gz. DEB packaging also requires `dpkg-dev`.
 
-Keep the bundled model folders when unpacking a portable package. Windows uses `models/` next to `localtex.exe`; Linux uses `share/localtex/models/`.
+For an older portable installation, keep its `models/` or `share/localtex/models/` directory until the new app has imported the weights. The Debian pre-install script preserves old package-owned weights in `/var/lib/localtex/models` before dpkg removes them.
 
 The [Check workflow](../.github/workflows/check.yml) runs formatting, tests, and Clippy on Windows and Ubuntu 24.04 for pull requests and pushes to `main`. It can also be run manually; newer runs on the same ref cancel older checks.
 

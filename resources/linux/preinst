@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+# dpkg removes the old package's weights before the new binary can import them.
+old="${DPKG_ROOT:-}/usr/share/localtex/models"
+data="${DPKG_ROOT:-}/var/lib/localtex"
+if [ "$1" = upgrade ] && [ -d "$old" ] && [ ! -e "$data/models" ]; then
+    install -d -m 755 "$data"
+    stage=$(mktemp -d "$data/.import.XXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    cp -a "$old" "$stage/models"
+    mv "$stage/models" "$data/models"
+fi

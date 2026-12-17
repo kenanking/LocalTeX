@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::doc::{DocStatus, Document, ImageSlot};
 use crate::i18n::t;
 use crate::identity::APP_SLUG;
+use crate::ocr::packs::Pack;
 
 use super::AppState;
 use super::intake::{ClassifiedPaths, IntakeBatch, IntakeWork, classify_image_paths};
@@ -44,6 +45,9 @@ impl AppState {
             return;
         }
         if self.is_bootstrapping() || self.is_capturing() || self.is_shutting_down() {
+            return;
+        }
+        if !self.require_screen_model(cx) {
             return;
         }
         let classified = classify_image_paths(paths);
@@ -212,6 +216,9 @@ impl AppState {
         if self.is_shutting_down() {
             return;
         }
+        if self.engine.is_none() {
+            return;
+        }
         let Some(id) = self.ocr.take_next() else {
             self.pump_file_ingest(cx);
             return;
@@ -257,7 +264,7 @@ impl AppState {
         };
         let ink = self.library.get(id).and_then(|d| d.ink.clone());
         let size = (image.width(), image.height());
-        let engine = self.engine.clone();
+        let engine = self.engine.clone().expect("models inspected");
         let store = self.store();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -300,6 +307,7 @@ impl AppState {
                     }
                 }
                 this.ocr.finish(id);
+                this.models.info = this.engine.as_ref().map(|e| e.model_info());
                 this.schedule_engine_release(cx);
                 let outcome = match this.library.get(id).map(|d| &d.status) {
                     Some(DocStatus::Ready) => IntakeWork::Succeeded,
@@ -349,7 +357,7 @@ impl AppState {
     }
 
     pub fn retry_selected(&mut self, cx: &mut Context<Self>) {
-        if self.is_shutting_down() {
+        if self.is_shutting_down() || self.is_bootstrapping() {
             return;
         }
         let Some(id) = self.library.selected() else {
@@ -359,7 +367,38 @@ impl AppState {
             self.ensure_detail(id, cx);
             return;
         }
-        if self.library.get(id).is_some_and(|d| d.is_edited()) {
+        let has_ink = self.library.get(id).is_some_and(|doc| doc.ink.is_some());
+        if !has_ink
+            && !Pack::ALL.iter().all(|&p| self.models.available(p))
+            && let Some(store) = self.store()
+        {
+            // Persisted drawings have a sidecar. Don't clear a previous result
+            // until we know the corresponding model is installed.
+            cx.spawn(async move |this, cx| {
+                let ink = cx.background_spawn(async move { store.load_ink(id) }).await;
+                let _ = this.update(cx, |this, cx| match ink {
+                    Ok(traces) => this.retry_with_model(id, traces.is_some(), cx),
+                    Err(err) => this.flash_error(err.to_string(), cx),
+                });
+            })
+            .detach();
+            return;
+        }
+        self.retry_with_model(id, has_ink, cx);
+    }
+
+    fn retry_with_model(&mut self, id: Uuid, ink: bool, cx: &mut Context<Self>) {
+        if self.is_shutting_down()
+            || self.library.selected() != Some(id)
+            || self.library.get(id).is_some_and(|d| d.is_edited())
+        {
+            return;
+        }
+        if ink && !self.models.available(Pack::Ink) {
+            self.flash_error(t("model.need_ink"), cx);
+            return;
+        }
+        if !ink && !self.require_screen_model(cx) {
             return;
         }
         let slot = self.library.get(id).map(|d| d.image.clone());

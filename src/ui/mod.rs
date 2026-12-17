@@ -16,6 +16,7 @@ pub(crate) mod source_editor;
 mod source_panel;
 mod text_buffer;
 mod theme;
+mod transfers;
 mod widgets;
 mod window_drag;
 

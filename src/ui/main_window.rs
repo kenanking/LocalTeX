@@ -21,7 +21,7 @@ use super::orig_view::{OrigStrip, OrigView};
 use super::scroll::{ScrollThumbDrag, ThumbDragCatcher};
 use super::search_field::SearchField;
 use super::selectable::PreviewSel;
-use super::settings::SettingsPane;
+use super::settings::{SettingsPane, SettingsTab};
 use super::source_editor::SourceEditor;
 use super::source_panel::SourceBinding;
 use super::theme;
@@ -33,6 +33,7 @@ use crate::actions::{
 };
 use crate::export::CopyKind;
 use crate::i18n::t;
+use crate::ocr::packs::Pack;
 use crate::state::{AppState, IntakeCounts, classify_image_paths};
 
 #[derive(Clone)]
@@ -92,6 +93,7 @@ pub struct MainWindow {
     pub(crate) search: Entity<SearchField>,
     pub(crate) media: WindowMedia,
     pub(crate) view: View,
+    settings_from_draw: bool,
     pub(crate) board: DrawBoard,
     pub(crate) settings: Entity<SettingsPane>,
     pub(crate) copied: Option<(Uuid, CopyKind)>,
@@ -187,6 +189,7 @@ impl MainWindow {
             search,
             media: WindowMedia::new(window.scale_factor()),
             view: View::Library,
+            settings_from_draw: false,
             board: DrawBoard::new(),
             settings,
             copied: None,
@@ -458,7 +461,26 @@ impl MainWindow {
         self.toggle_settings(window, cx);
     }
 
+    pub(super) fn open_tab(
+        &mut self,
+        tab: SettingsTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.view, View::Settings) {
+            self.toggle_settings(window, cx);
+        }
+        self.settings
+            .update(cx, |pane, cx| pane.select_tab(tab, cx));
+        window.focus(&self.settings.read(cx).focus.clone(), cx);
+    }
+
     pub(crate) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.view, View::Settings) && self.settings_from_draw {
+            self.toggle_draw(window, cx);
+            return;
+        }
+        self.settings_from_draw = matches!(self.view, View::Draw);
         if matches!(self.view, View::Draw) {
             self.board.leave_canvas();
             crate::desktop::set_os_cursor_visible(true);
@@ -484,6 +506,10 @@ impl MainWindow {
         if self.settings.read(cx).wipe_confirmation_open() {
             self.settings
                 .update(cx, |pane, cx| pane.dismiss_wipe_confirmation(cx));
+            return;
+        }
+        if matches!(self.view, View::Settings) {
+            self.toggle_settings(window, cx);
             return;
         }
         if self.source_panel.open {
@@ -909,7 +935,11 @@ impl gpui::Render for MainWindow {
                             })
                     })
                     .when(matches!(view, View::Draw), |d| {
-                        d.child(self.render_draw(cx))
+                        if self.state.read(cx).models.available(Pack::Ink) {
+                            d.child(self.render_draw(cx))
+                        } else {
+                            d.child(self.model_prompt(Pack::Ink, workspace_h < 384., cx))
+                        }
                     })
                     .when(matches!(view, View::Settings), |d| {
                         let state = self.state.clone();
@@ -919,7 +949,7 @@ impl gpui::Render for MainWindow {
                         )
                     }),
             )
-            .child(self.render_footer(status_kind, status_label))
+            .child(self.render_footer(status_kind, status_label, cx))
             .when_some(intake, |d, overlay| d.child(overlay))
             .children(wipe_confirmation)
             .map(|content| super::chrome::client_frame(content, window))

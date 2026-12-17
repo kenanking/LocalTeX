@@ -22,6 +22,8 @@ mod document_actions;
 mod ingest;
 mod intake;
 mod library_io;
+mod models;
+pub use models::{ModelCheck, Models};
 mod orig_export;
 mod runtime;
 mod search;
@@ -84,7 +86,8 @@ pub struct AppState {
     prefs_writer: Option<PrefsWriter>,
     autostart_pending: bool,
     capture_after_bootstrap: bool,
-    engine: Arc<Engine>,
+    engine: Option<Arc<Engine>>,
+    pub models: Models,
     engine_release_task: Option<gpui::Task<()>>,
     hidden_media_release_task: Option<gpui::Task<()>>,
     persistence: PersistenceState,
@@ -102,7 +105,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(prefs: Prefs, engine: Arc<Engine>) -> Self {
+    pub fn new(prefs: Prefs) -> Self {
         let prefs_writer = PrefsWriter::start()
             .map_err(|err| eprintln!("{APP_SLUG}: {err:#}"))
             .ok();
@@ -112,7 +115,8 @@ impl AppState {
             prefs_writer,
             autostart_pending: false,
             capture_after_bootstrap: false,
-            engine,
+            engine: None,
+            models: Models::default(),
             engine_release_task: None,
             hidden_media_release_task: None,
             persistence: PersistenceState::Loading,
@@ -175,7 +179,7 @@ impl AppState {
     }
 
     pub fn is_bootstrapping(&self) -> bool {
-        matches!(self.persistence, PersistenceState::Loading)
+        self.engine.is_none() || matches!(self.persistence, PersistenceState::Loading)
     }
 
     pub fn is_ram_only(&self) -> bool {
@@ -369,27 +373,13 @@ impl AppState {
     }
 
     pub fn engine_status(&self) -> crate::ocr::EngineStatus {
-        self.engine.status()
-    }
-
-    pub fn model_info(&self) -> crate::ocr::ModelInfo {
-        self.engine.model_info()
-    }
-
-    pub fn start_model_inspect(&self, cx: &mut Context<Self>) {
-        let engine = self.engine.clone();
-        cx.spawn(async move |this, cx| {
-            cx.background_spawn(async move {
-                engine.inspect_file_metadata();
-            })
-            .await;
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+        self.engine.as_ref().expect("models inspected").status()
     }
 
     fn schedule_engine_release(&mut self, cx: &mut Context<Self>) {
-        let engine = self.engine.clone();
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
         let generation = engine.usage_generation();
         self.engine_release_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(OCR_IDLE_RELEASE).await;

@@ -15,7 +15,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  LOCALTEX_MODELS_TAG: v0.0.0
 
 jobs:
   version:
@@ -84,8 +83,6 @@ jobs:
           key: release-linux-x86_64
 
       - name: Bundle
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: ./scripts/bundle-linux.sh
 
       - uses: actions/upload-artifact@v7
@@ -133,8 +130,6 @@ jobs:
           key: release-windows-x86_64
 
       - name: Bundle
-        env:
-          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: .\scripts\bundle-windows.ps1
 

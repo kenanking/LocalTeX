@@ -148,6 +148,8 @@ pub enum IconKind {
     Settings,
     Copy,
     Save,
+    Pause,
+    Resume,
     Folder,
     Check,
     Reset,
@@ -174,6 +176,8 @@ impl IconKind {
             Self::Settings => "icons/settings.svg",
             Self::Copy => "icons/copy.svg",
             Self::Save => "icons/save.svg",
+            Self::Pause => "icons/pause.svg",
+            Self::Resume => "icons/resume.svg",
             Self::Folder => "icons/folder.svg",
             Self::Check => "icons/check.svg",
             Self::Reset => "icons/reset.svg",
@@ -185,7 +189,7 @@ impl IconKind {
     }
 
     #[cfg(test)]
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 23] = [
         Self::Library,
         Self::Snip,
         Self::Upload,
@@ -200,6 +204,8 @@ impl IconKind {
         Self::Settings,
         Self::Copy,
         Self::Save,
+        Self::Pause,
+        Self::Resume,
         Self::Folder,
         Self::Check,
         Self::Reset,
@@ -371,6 +377,17 @@ pub fn btn(
     enabled: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    action_btn(id, label, None, filled, enabled, on_click)
+}
+
+pub(super) fn action_btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    icon: Option<IconKind>,
+    filled: bool,
+    enabled: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> ButtonElement {
     let id = id.into();
     let label = label.into();
     let element = div()
@@ -403,6 +420,19 @@ pub fn btn(
         .when(enabled, |d| {
             d.on_click(move |_, window, cx| on_click(window, cx))
         })
+        .when_some(icon, |d, icon| {
+            d.gap_1()
+                .child(
+                    svg()
+                        .path(icon.asset_path())
+                        .size(px(16.))
+                        .text_color(rgb(if filled {
+                            theme::ON_ACCENT
+                        } else {
+                            theme::TEXT
+                        })),
+                )
+        })
         .child(label);
     ButtonElement { element, enabled }
 }
@@ -412,7 +442,7 @@ pub fn ghost_btn(
     label: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> ButtonElement {
     let id = id.into();
     let label = label.into();
     let element = div()
@@ -557,6 +587,7 @@ pub fn pill_tab(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     active: bool,
+    focus: &gpui::FocusHandle,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label = label.into();
@@ -565,8 +596,8 @@ pub fn pill_tab(
         .role(gpui::Role::Tab)
         .aria_label(label.clone())
         .aria_selected(active)
-        .focusable()
-        .tab_stop(true)
+        .track_focus(focus)
+        .tab_stop(active)
         .focus_visible(theme::focus_ring)
         .h(px(26.))
         .px_3()
@@ -594,6 +625,17 @@ pub fn pill_tab(
 
 /// Titled group of hairline-divided setting rows (reference card style).
 pub fn settings_group(title: impl Into<SharedString>, rows: Vec<AnyElement>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .w_full()
+        .min_w_0()
+        .child(div().px_1().child(section_label(title)))
+        .child(settings_card(rows))
+}
+
+pub fn settings_card(rows: Vec<AnyElement>) -> impl IntoElement {
     let mut card = div()
         .flex()
         .flex_col()
@@ -617,14 +659,7 @@ pub fn settings_group(title: impl Into<SharedString>, rows: Vec<AnyElement>) -> 
                 .child(row),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .w_full()
-        .min_w_0()
-        .child(div().px_1().child(section_label(title)))
-        .child(card)
+    card
 }
 
 /// Title + hint on the left, control pinned to the right.

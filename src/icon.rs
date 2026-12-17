@@ -63,6 +63,8 @@ const BUNDLED: &[(&str, &[u8])] = bundled![
     "icons/settings.svg",
     "icons/copy.svg",
     "icons/save.svg",
+    "icons/pause.svg",
+    "icons/resume.svg",
     "icons/folder.svg",
     "icons/check.svg",
     "icons/intake-stack.svg",

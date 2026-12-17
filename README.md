@@ -35,7 +35,7 @@ Check [Releases](https://github.com/kenanking/LocalTeX/releases) for available b
 | Linux Wayland | Not supported; use an X11 session |
 | macOS | Outside the supported platforms |
 
-Application packages include the OCR models for offline recognition.
+Download the screenshot model (226 MB) from the home screen. The drawing board offers the handwriting model separately (20.2 MB). **Settings → System** lets you pause, resume, and check for model updates. LocalTeX reuses compatible installed models and recognizes content offline. For an offline setup, [preload the models](docs/development.md#models).
 
 ## Feedback
 

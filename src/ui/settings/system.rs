@@ -4,17 +4,23 @@ use gpui::{
 };
 
 use super::super::theme;
-use super::super::widgets::{Tooltip, settings_group};
+use super::super::transfers::{bar, link, mb, model_button, model_name, phase_label, problem_hint};
+use super::super::widgets::{
+    IconKind, Tooltip, ghost_btn, section_label, settings_card, settings_group,
+};
 use super::SettingsPane;
+use crate::download::Phase;
 use crate::i18n::t;
+use crate::ocr::packs::{Pack, pack_date};
 use crate::ocr::{ModelInfo, ModelManifestState, ModelRuntimeState};
 use crate::state::AppState;
+use crate::state::ModelCheck;
 use crate::sysmon::{SysSnapshot, fmt_bytes, fmt_used_total};
 
 pub(super) fn system_page(
     settings: Entity<SettingsPane>,
     snap: &SysSnapshot,
-    models: &ModelInfo,
+    models: AnyElement,
     snip_count: usize,
     ram_only: bool,
 ) -> impl IntoElement + use<> {
@@ -101,44 +107,11 @@ pub(super) fn system_page(
         .gap_4()
         .w_full()
         .min_w_0()
+        .child(models)
         .child(settings_group(
             t("settings.this_machine"),
             vec![panel.into_any_element()],
         ))
-        .child(settings_group(
-            t("settings.ocr_models"),
-            vec![model_pack_list(models)],
-        ))
-        .child({
-            let source = match models.source {
-                "Beside executable" => t("model.source_bundled"),
-                "Test executable parent" => t("model.source_test"),
-                "Linux prefix" => t("model.source_linux"),
-                "User data directory" => t("model.source_user"),
-                "Windows installation" => t("model.source_windows"),
-                "Specified directory" => t("model.source_specified"),
-                other => other.to_string(),
-            };
-            let path = format!("{source} · {}", models.dir().display());
-            div()
-                .id("model-dir")
-                .px_1()
-                .text_xs()
-                .font_family("monospace")
-                .text_color(rgb(theme::MUTED))
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .tooltip(Tooltip::text(format!(
-                    "{} · {path}",
-                    t(match models.manifest() {
-                        ModelManifestState::Loaded => "model.manifest_loaded",
-                        ModelManifestState::Missing => "model.manifest_missing",
-                        ModelManifestState::Invalid => "model.manifest_invalid",
-                    })
-                )))
-                .child(SharedString::from(path))
-                .into_any_element()
-        })
         .child(settings_group(t("settings.library"), {
             let mut rows = Vec::new();
             if ram_only {
@@ -167,6 +140,250 @@ pub(super) fn system_page(
                 }))
                 .child(format!("LocalTeX {} · {label}", env!("CARGO_PKG_VERSION")))
         })
+}
+
+pub(super) fn model_group(
+    settings: Entity<SettingsPane>,
+    state: Entity<AppState>,
+    expanded: bool,
+    cx: &gpui::App,
+) -> AnyElement {
+    let models = &state.read(cx).models;
+    let Some(info) = &models.info else {
+        return settings_group(
+            t("settings.ocr_models"),
+            vec![div().text_sm().child(t("model.inspect")).into_any_element()],
+        )
+        .into_any_element();
+    };
+    let installed = Pack::ALL.iter().filter(|&&p| models.available(p)).count();
+    let check = models.check;
+    let hint = t(match check {
+        _ if !models.managed() => "model.custom",
+        ModelCheck::Checking => "model.checking_updates",
+        ModelCheck::Failed => "model.check_failed",
+        ModelCheck::Checked if models.jobs.iter().any(|j| j.update) => "model.update_found",
+        ModelCheck::Checked => "model.current",
+        _ if installed == 2 => "model.reused",
+        _ => "model.local",
+    });
+    let rows = Pack::ALL
+        .into_iter()
+        .map(|pack| {
+            let job = models.job(pack);
+            let have = models.available(pack);
+            let phase = job.transfer.phase;
+            let (name, icon, hint_key) = match pack {
+                Pack::Screen => ("OpenDoc", IconKind::Corners, "model.screen_use"),
+                Pack::Ink => ("Handwriting", IconKind::Draw, "model.ink_use"),
+            };
+            let version = info.pack_id(pack).filter(|_| have).map(model_version);
+            let mut subtitle = format!("{name} · {}", version.unwrap_or_else(|| t(hint_key)));
+            if job.update {
+                subtitle.push_str(&format!(" → {}", model_version(&job.target.id)));
+            }
+            let (label, color) = match phase {
+                Phase::Idle if job.update => (t("model.update_available"), theme::ACCENT),
+                Phase::Idle if have => (t("model.installed"), theme::OK),
+                Phase::Idle => (String::new(), theme::MUTED),
+                Phase::Failed(_) => (phase_label(phase), theme::DANGER),
+                Phase::Paused => (phase_label(phase), theme::MUTED),
+                _ => (phase_label(phase), theme::ACCENT),
+            };
+            let size = if have && !job.update {
+                rust_i18n::t!("model.occupies", size = mb(info.bytes[pack as usize])).into_owned()
+            } else {
+                mb(job.target.size)
+            };
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .w_full()
+                        .min_h(px(46.))
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .size(px(32.))
+                                .rounded_md()
+                                .bg(rgb(theme::BG_RAISED))
+                                .border_1()
+                                .border_color(rgb(theme::BORDER))
+                                .child(
+                                    svg()
+                                        .path(icon.asset_path())
+                                        .size(px(18.))
+                                        .text_color(rgb(theme::TEXT)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(rgb(theme::TEXT))
+                                                .child(model_name(pack)),
+                                        )
+                                        .when(color == theme::OK, |d| {
+                                            d.child(
+                                                svg()
+                                                    .path(IconKind::Check.asset_path())
+                                                    .size(px(12.))
+                                                    .text_color(rgb(color)),
+                                            )
+                                        })
+                                        .child(status_text(label, color)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(theme::MUTED))
+                                        .text_ellipsis()
+                                        .child(subtitle),
+                                ),
+                        )
+                        .when(phase == Phase::Idle && (have || models.managed()), |d| {
+                            d.child(div().text_xs().text_color(rgb(theme::MUTED)).child(size))
+                        })
+                        .children(model_button(state.clone(), pack, false, cx)),
+                )
+                .children(bar(pack.name(), &job.transfer, job.target.size))
+                .when_some(
+                    match phase {
+                        Phase::Failed(p) => Some(p),
+                        _ => None,
+                    },
+                    |d, issue| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::DANGER))
+                                .child(problem_hint(issue)),
+                        )
+                    },
+                )
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(24.))
+                .justify_between()
+                .pl_1()
+                .child(section_label(t("settings.ocr_models")))
+                .when(
+                    installed > 0
+                        && models.managed()
+                        && !models.busy()
+                        && check != ModelCheck::Checking,
+                    |d| {
+                        let state = state.clone();
+                        d.child(link(
+                            "check-model-updates",
+                            t("model.check_updates"),
+                            move |_, cx| {
+                                state.update(cx, |s, cx| s.check_models(cx));
+                            },
+                        ))
+                    },
+                ),
+        )
+        .child(settings_card(rows))
+        .child(
+            div()
+                .mt_1()
+                .px_1()
+                .text_xs()
+                .text_color(rgb(if check == ModelCheck::Failed {
+                    theme::DANGER
+                } else {
+                    theme::MUTED
+                }))
+                .child(hint),
+        )
+        .child(div().flex().child(ghost_btn(
+            "model-details",
+            format!(
+                "{}  {}",
+                if expanded { "▾" } else { "▸" },
+                t("model.details")
+            ),
+            true,
+            move |_, cx| {
+                settings.update(cx, |s, cx| {
+                    s.models_expanded = !s.models_expanded;
+                    cx.notify();
+                });
+            },
+        )))
+        .when(expanded, |d| {
+            let manifest = t(match info.manifest() {
+                ModelManifestState::Loaded => "model.manifest_loaded",
+                ModelManifestState::Missing => "model.manifest_missing",
+                ModelManifestState::Invalid => "model.manifest_invalid",
+            });
+            let mut details = div()
+                .flex()
+                .flex_col()
+                .px_1()
+                .gap_2()
+                .min_w_0()
+                .child(model_pack_list(info));
+            for pack in Pack::ALL {
+                if pack == Pack::Ink && info.root(pack) == info.root(Pack::Screen) {
+                    continue;
+                }
+                let path = info.root(pack).display().to_string();
+                details = details.child(
+                    div()
+                        .id(SharedString::from(format!("path-{}", pack.name())))
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .text_ellipsis()
+                        .tooltip(Tooltip::text(format!("{manifest} · {path}")))
+                        .child(path),
+                );
+            }
+            d.child(details)
+        })
+        .into_any_element()
+}
+
+fn model_version(id: &str) -> String {
+    if let Some(date) = pack_date(id) {
+        format!("{}.{}.{}", &date[..4], &date[4..6], &date[6..])
+    } else {
+        id.to_owned()
+    }
 }
 
 fn model_pack_list(models: &ModelInfo) -> AnyElement {

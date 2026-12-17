@@ -752,3 +752,148 @@ model.manifest_missing:
 model.manifest_invalid:
   en: Invalid model manifest
   zh-CN: 模型清单无效
+
+model.screen:
+  en: "Screenshot OCR"
+  zh-CN: "截图识别"
+model.ink:
+  en: "Handwritten formulas"
+  zh-CN: "手写公式"
+model.screen_use:
+  en: "Text, formulas and tables"
+  zh-CN: "文字、公式和表格"
+model.ink_use:
+  en: "Pen strokes to LaTeX"
+  zh-CN: "识别手写笔迹"
+model.screen_help:
+  en: "Download once to recognize text, formulas and tables offline."
+  zh-CN: "下载后即可离线识别文字、公式和表格。"
+model.ink_help:
+  en: "Download once to convert your handwriting to LaTeX offline."
+  zh-CN: "下载后即可将手写笔迹转成 LaTeX。"
+model.get_screen:
+  en: "Download screenshot model"
+  zh-CN: "下载截图模型"
+model.get_ink:
+  en: "Download handwriting model"
+  zh-CN: "下载手写模型"
+model.downloading_screen:
+  en: "Downloading screenshot model"
+  zh-CN: "正在下载截图模型"
+model.downloading_ink:
+  en: "Downloading handwriting model"
+  zh-CN: "正在下载手写模型"
+model.need_screen:
+  en: "Screenshot model required"
+  zh-CN: "需要截图模型"
+model.need_ink:
+  en: "Handwriting model required"
+  zh-CN: "需要手写模型"
+model.inspect:
+  en: "Checking local models…"
+  zh-CN: "正在检查本机模型…"
+model.manage:
+  en: "Manage models"
+  zh-CN: "管理模型"
+model.history:
+  en: "You can still view and copy previous results."
+  zh-CN: "可以查看和复制已有记录。"
+model.custom:
+  en: "Models are managed by LOCALTEX_MODELS. Check that folder to make changes."
+  zh-CN: "模型由 LOCALTEX_MODELS 指定，请在该目录中管理。"
+model.check_updates:
+  en: "Check model updates"
+  zh-CN: "检查模型更新"
+model.checking_updates:
+  en: "Checking for compatible models…"
+  zh-CN: "正在检查兼容的模型版本…"
+model.check_failed:
+  en: "Couldn’t check for model updates. Please try again."
+  zh-CN: "暂时无法检查模型更新，请稍后重试。"
+model.current:
+  en: "Your installed models are up to date."
+  zh-CN: "已安装的模型均为最新版本。"
+model.update_found:
+  en: "Only the models marked for update need a download."
+  zh-CN: "仅需下载标有「可更新」的模型。"
+model.update_available:
+  en: "Update available"
+  zh-CN: "可更新"
+model.local:
+  en: "Models stay on this device and work offline."
+  zh-CN: "模型保存在本机。下载后可离线识别。"
+model.reused:
+  en: "Both models are ready. No further downloads needed."
+  zh-CN: "两个模型均已就绪，无需重复下载。"
+model.installed:
+  en: "Installed"
+  zh-CN: "已安装"
+model.occupies:
+  en: "%{size} on disk"
+  zh-CN: "占用 %{size}"
+model.details:
+  en: "Model locations and versions"
+  zh-CN: "模型位置与版本"
+transfer.download:
+  en: "Download"
+  zh-CN: "下载"
+transfer.update:
+  en: "Download update"
+  zh-CN: "下载更新"
+transfer.downloading:
+  en: "Downloading"
+  zh-CN: "下载中"
+transfer.pause:
+  en: "Pause"
+  zh-CN: "暂停"
+transfer.pausing:
+  en: "Pausing…"
+  zh-CN: "正在暂停…"
+transfer.paused:
+  en: "Paused"
+  zh-CN: "已暂停"
+transfer.resume:
+  en: "Resume"
+  zh-CN: "继续下载"
+transfer.verifying:
+  en: "Verifying…"
+  zh-CN: "正在校验…"
+transfer.installing:
+  en: "Installing…"
+  zh-CN: "正在安装…"
+transfer.invalid:
+  en: "Verification failed"
+  zh-CN: "校验失败"
+transfer.install_failed:
+  en: "Installation failed"
+  zh-CN: "安装未完成"
+transfer.interrupted:
+  en: "Download interrupted"
+  zh-CN: "下载中断"
+transfer.retry:
+  en: "Retry"
+  zh-CN: "重试"
+transfer.again:
+  en: "Download again"
+  zh-CN: "重新下载"
+transfer.connection:
+  en: "Check your connection and try again. Existing progress is saved."
+  zh-CN: "请检查网络后重试，已下载的部分会保留。"
+transfer.corrupt:
+  en: "The file didn’t pass verification. Download it again."
+  zh-CN: "文件未通过校验，请重新下载。"
+transfer.space:
+  en: "Free up disk space, then retry."
+  zh-CN: "磁盘空间不足，请清理后重试。"
+transfer.write:
+  en: "Check write access to the download folder, then retry."
+  zh-CN: "无法写入文件，请检查目录权限后重试。"
+transfer.install_error:
+  en: "Couldn’t install this package. The previous files are unchanged."
+  zh-CN: "安装未完成，原有文件仍保留。请重试。"
+transfer.progress_saved:
+  en: "Your progress is saved. Resume whenever you’re ready."
+  zh-CN: "已保留下载进度，随时可以继续。"
+transfer.background:
+  en: "You can leave this page. The download continues in the background."
+  zh-CN: "可以离开此页，下载会在后台继续。"

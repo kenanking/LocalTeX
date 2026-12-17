@@ -14,6 +14,7 @@ use crate::doc::DocStatus;
 use crate::i18n::t;
 use crate::keymap::{self, ShortcutId};
 use crate::ocr::EngineStatus;
+use crate::ocr::packs::Pack;
 use crate::state::AppState;
 
 pub(crate) const CAPTION_H: f32 = 32.0;
@@ -361,7 +362,44 @@ impl MainWindow {
         &self,
         status_kind: theme::StatusKind,
         status_label: String,
+        cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let state = self.state.read(cx);
+        let drawing = matches!(self.view, View::Draw);
+        let current = if drawing { Pack::Ink } else { Pack::Screen };
+        let phase = state.models.job(current).transfer.phase;
+        let (status_kind, status_label) = if !matches!(
+            status_kind,
+            theme::StatusKind::Error | theme::StatusKind::Busy
+        ) && phase != crate::download::Phase::Idle
+        {
+            (
+                if phase.busy() {
+                    theme::StatusKind::Busy
+                } else {
+                    theme::StatusKind::Idle
+                },
+                format!(
+                    "{} · {}",
+                    super::transfers::model_name(current),
+                    super::transfers::phase_label(phase)
+                ),
+            )
+        } else if drawing && !state.is_bootstrapping() && state.error_message().is_none() {
+            if state.models.available(Pack::Ink) {
+                ready_library_status(state.is_ram_only())
+            } else {
+                (theme::StatusKind::Idle, t("model.need_ink"))
+            }
+        } else {
+            (status_kind, status_label)
+        };
+        let model = Pack::ALL.into_iter().find(|&p| {
+            state.models.job(p).transfer.phase.busy()
+                && (p != current
+                    || (matches!(self.view, View::Library) && state.models.available(p)))
+        });
+        let main = cx.entity();
         div()
             .flex()
             .items_center()
@@ -381,6 +419,24 @@ impl MainWindow {
                     .text_color(rgb(theme::MUTED))
                     .child(SharedString::from(status_label)),
             )
+            .when_some(model, |d, pack| {
+                let job = state.models.job(pack);
+                let label = format!(
+                    "{} · {} {}",
+                    super::transfers::model_name(pack),
+                    super::transfers::phase_label(job.transfer.phase),
+                    super::transfers::percent(job.transfer.received, job.target.size)
+                );
+                d.child(super::transfers::link(
+                    "model-status",
+                    label,
+                    move |window, cx| {
+                        main.update(cx, |this, cx| {
+                            this.open_tab(super::settings::SettingsTab::System, window, cx)
+                        });
+                    },
+                ))
+            })
     }
 }
 
@@ -538,10 +594,7 @@ pub(crate) fn chrome(state: &AppState) -> (theme::StatusKind, String) {
         }
     }
     match state.engine_status() {
-        EngineStatus::MissingModels { dir } => (
-            theme::StatusKind::Idle,
-            rust_i18n::t!("chrome.models_missing", path = dir.display().to_string()).into_owned(),
-        ),
+        EngineStatus::MissingModels => (theme::StatusKind::Idle, t("model.need_screen")),
         EngineStatus::Ready => ready_library_status(state.is_ram_only()),
     }
 }

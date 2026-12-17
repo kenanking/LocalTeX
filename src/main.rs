@@ -11,6 +11,7 @@ mod cache;
 mod capture;
 mod desktop;
 mod doc;
+mod download;
 mod export;
 mod i18n;
 mod icon;
@@ -83,7 +84,7 @@ fn interactive_windows_ui() {
     let root = std::env::var_os("LOCALTEX_TEST_ROOT").expect("set an isolated LOCALTEX_TEST_ROOT");
     assert!(std::path::Path::new(&root).is_absolute());
     let store = crate::store::Store::open(crate::identity::data_dir()).unwrap();
-    if store.list().unwrap().is_empty() {
+    if store.list().unwrap().is_empty() && std::env::var_os("LOCALTEX_TEST_EMPTY").is_none() {
         let mut doc = crate::doc::Document::pending(std::sync::Arc::new(
             image::RgbaImage::from_pixel(64, 32, image::Rgba([255; 4])),
         ));
@@ -108,7 +109,6 @@ fn interactive_windows_ui() {
 fn run(mut seat: instance::Seat) {
     let startup_mode = StartupMode::from_args();
     crate::icon::install_desktop_identity();
-    let engine = std::thread::spawn(crate::ocr::Engine::load);
     gpui_platform::application()
         .with_assets(crate::icon::Assets)
         .run(move |cx: &mut App| {
@@ -117,8 +117,7 @@ fn run(mut seat: instance::Seat) {
             crate::keymap::apply(cx, &prefs.shortcuts);
             set_app_menus(cx);
 
-            let engine = engine.join().expect("model discovery thread");
-            let state = cx.new(|_| AppState::new(prefs, engine));
+            let state = cx.new(|_| AppState::new(prefs));
             let quit_state = state.clone();
             cx.on_action(move |_: &QuitApp, cx| {
                 quit_state.update(cx, |state, cx| state.request_quit(cx));
@@ -155,6 +154,12 @@ pub(crate) fn open_main_window(
     cx: &mut App,
 ) -> gpui::Task<anyhow::Result<gpui::WindowHandle<MainWindow>>> {
     let bounds = Bounds::centered(None, size(px(800.), px(560.)), cx);
+    #[cfg(test)]
+    let bounds = if std::env::var_os("LOCALTEX_TEST_COMPACT").is_some() {
+        Bounds::centered(None, size(px(520.), px(400.)), cx)
+    } else {
+        bounds
+    };
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
