@@ -15,6 +15,7 @@ use super::theme;
 
 const END: f32 = 3.;
 const HOLD: Duration = Duration::from_millis(800);
+const TABLE_HINT: Duration = Duration::from_millis(1200);
 const FADE: f32 = 0.2;
 const PAGE: f32 = 0.26;
 const H_GUTTER: f32 = 8.;
@@ -168,6 +169,7 @@ struct BarState {
     length: f32,
     hover: f32,
     active: bool,
+    table_hint_shown: bool,
     hide_at: Option<Instant>,
     wake: Option<Task<()>>,
 }
@@ -225,6 +227,22 @@ fn opacity(hide_at: Option<Instant>, now: Instant, reduced: bool) -> f32 {
 }
 
 impl BarState {
+    fn hold_for(&self, bar: Bar, offset: f32) -> Option<Duration> {
+        if matches!(bar, Bar::Table) && !self.table_hint_shown {
+            Some(TABLE_HINT)
+        } else if offset != self.last_offset || self.active {
+            Some(HOLD)
+        } else {
+            None
+        }
+    }
+
+    fn sticky_hidden(&self, offset: f32, now: Instant, reduced: bool) -> bool {
+        self.drag.is_none()
+            && self.hold_for(Bar::Table, offset).is_none()
+            && opacity(self.hide_at, now, reduced) == 0.
+    }
+
     fn animate(&mut self, view: f32, max: f32, now: Instant, reduced: bool) -> bool {
         let dt = self
             .last_frame
@@ -281,33 +299,64 @@ impl ScrollArea {
     pub fn overlay(&self, bar: Bar) -> impl IntoElement + use<> {
         let area = self.clone();
         canvas(
-            move |_, window, _| {
+            move |_, window, cx| {
                 let pane = area.handle.bounds();
                 let clip = window.content_mask().bounds;
                 let max = bar.axis(area.handle.max_offset());
                 let view = bar.axis(pane.size.into());
+                let offset = -bar.axis(area.handle.offset());
                 let (lane, stuck) = bar.lane(pane, clip);
                 if max <= 0.
                     || view <= END * 2.
                     || !lane.intersects(&clip)
                     || lane.size.height <= px(0.)
                 {
-                    *area.state.borrow_mut() = BarState::default();
+                    let mut s = area.state.borrow_mut();
+                    let shown = s.table_hint_shown;
+                    *s = BarState::default();
+                    if shown {
+                        s.table_hint_shown = true;
+                        s.last_offset = offset;
+                    }
                     return None;
                 }
-                let hit = window.insert_hitbox(lane, HitboxBehavior::BlockMouseExceptScroll);
-                Some((area, hit, view, max, stuck))
+                let now = Instant::now();
+                let prefs = cx.global::<Preferences>();
+                let auto_hide = prefs.hide_at_rest(window.last_input_was_touch());
+                let reduced = prefs.reduced_motion || cx.reduce_motion();
+                let hit = if stuck
+                    && auto_hide
+                    && area.state.borrow().sticky_hidden(offset, now, reduced)
+                {
+                    // A hidden sticky track sits over selectable cells. Only watch the edge
+                    // for pointer motion, leaving clicks and selection drags to the text.
+                    let mut edge = lane;
+                    edge.size.height = lane.size.height.min(px(6.));
+                    edge.origin.y = lane.bottom() - edge.size.height;
+                    window.insert_hitbox(edge, HitboxBehavior::Normal)
+                } else {
+                    window.insert_hitbox(lane, HitboxBehavior::BlockMouseExceptScroll)
+                };
+                Some((area, hit, view, max, stuck, now, auto_hide, reduced))
             },
             move |_, frame, window, cx| {
-                let Some((area, hit, view, max, stuck)) = frame else {
+                let Some((area, hit, view, max, stuck, now, auto_hide, reduced)) = frame else {
                     return;
                 };
-                let prefs = *cx.global::<Preferences>();
-                let touch = window.last_input_was_touch();
-                let auto_hide = prefs.hide_at_rest(touch);
-                let reduced = prefs.reduced_motion || cx.reduce_motion();
-                let now = Instant::now();
-                let hovered = !touch && hit.is_hovered(window);
+                if hit.behavior == HitboxBehavior::Normal {
+                    let view_id = window.current_view();
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture
+                            && !ev.dragging()
+                            && hit.is_hovered(window)
+                        {
+                            area.state.borrow_mut().active = true;
+                            cx.notify(view_id);
+                        }
+                    });
+                    return;
+                }
+                let hovered = !window.last_input_was_touch() && hit.is_hovered(window);
                 let mut s = area.state.borrow_mut();
                 let active = hovered || s.drag.is_some();
                 let offset = -bar.axis(area.handle.offset());
@@ -336,16 +385,17 @@ impl ScrollArea {
                     s.hide_at = None;
                     1.
                 } else {
-                    if offset != s.last_offset || s.active {
-                        s.hide_at = Some(now + HOLD);
+                    if let Some(hold) = s.hold_for(bar, offset) {
+                        s.hide_at = Some(now + hold);
                         let view_id = window.current_view();
                         s.wake = Some(cx.spawn(async move |cx| {
-                            cx.background_executor().timer(HOLD).await;
+                            cx.background_executor().timer(hold).await;
                             cx.update(|cx| cx.notify(view_id));
                         }));
                     }
                     opacity(s.hide_at, now, reduced)
                 };
+                s.table_hint_shown |= matches!(bar, Bar::Table);
                 s.active = active;
                 s.last_offset = offset;
                 let animating = s.animate(view, max, now, reduced);
@@ -361,6 +411,7 @@ impl ScrollArea {
                 };
                 let lane = hit.bounds;
                 if alpha > 0. {
+                    let contrast = cx.global::<Preferences>().contrast;
                     let ink = if matches!(bar, Bar::Film) {
                         theme::ON_ACCENT
                     } else {
@@ -377,7 +428,7 @@ impl ScrollArea {
                         };
                     rail.a = alpha * 0.06 * s.hover;
                     let mut width = 4. + 4. * s.hover;
-                    if let Some((fg, bg)) = prefs.contrast {
+                    if let Some((fg, bg)) = contrast {
                         thumb = fg;
                         rail = bg;
                         width = 8.;
@@ -388,7 +439,7 @@ impl ScrollArea {
                         );
                     }
                     let rect = bar.rect(lane, metrics.start(), s.length, width);
-                    if stuck && !active && prefs.contrast.is_none() {
+                    if stuck && !active && contrast.is_none() {
                         let mut ring = rgb(theme::BG_RAISED);
                         ring.a = alpha;
                         window.paint_quad(fill(rect.dilate(px(2.)), ring).corner_radii(px(6.)));
@@ -730,6 +781,36 @@ mod tests {
             0.
         );
         assert_eq!(opacity(Some(now), now, true), 0.);
+    }
+
+    #[test]
+    fn only_wide_tables_get_a_first_view_hint() {
+        let mut state = BarState::default();
+        assert_eq!(state.hold_for(Bar::Right(16.), 0.), None);
+        assert_eq!(state.hold_for(Bar::Formula, 0.), None);
+        assert_eq!(state.hold_for(Bar::Film, 0.), None);
+        assert_eq!(state.hold_for(Bar::Table, 0.), Some(TABLE_HINT));
+        state.table_hint_shown = true;
+        assert_eq!(state.hold_for(Bar::Table, 0.), None);
+        assert_eq!(state.hold_for(Bar::Table, 10.), Some(HOLD));
+        state.active = true;
+        assert_eq!(state.hold_for(Bar::Table, 0.), Some(HOLD));
+    }
+
+    #[test]
+    fn sticky_track_releases_the_cells_when_the_hint_disappears() {
+        let now = Instant::now();
+        let mut state = BarState::default();
+        assert!(!state.sticky_hidden(0., now, false));
+        state.table_hint_shown = true;
+        state.hide_at = Some(now);
+        assert!(state.sticky_hidden(0., now, true));
+        assert!(!state.sticky_hidden(0., now, false));
+        let faded = now + Duration::from_millis(200);
+        assert!(state.sticky_hidden(0., faded, false));
+        assert!(!state.sticky_hidden(20., faded, false));
+        state.drag = Some((10., 0.));
+        assert!(!state.sticky_hidden(0., faded, false));
     }
 
     #[test]
