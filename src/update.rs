@@ -32,6 +32,14 @@ pub enum Package {
 }
 
 impl Package {
+    pub fn action_label(self) -> &'static str {
+        match self {
+            Self::Setup => "update.install",
+            Self::Deb => "update.open_deb",
+            Self::Zip | Self::Tar => "update.open_dir",
+        }
+    }
+
     fn detect() -> Result<Self> {
         let exe = std::env::current_exe()?;
         #[cfg(target_os = "windows")]
@@ -153,6 +161,12 @@ fn folder() -> PathBuf {
 }
 
 impl Update {
+    pub fn same_release(&self, other: &Self) -> bool {
+        self.version == other.version
+            && self.package == other.package
+            && self.sha256 == other.sha256
+    }
+
     fn verify(&self, der: &[u8; 44]) -> Result<String> {
         stable_version(&self.version)?;
         ensure!(
@@ -187,6 +201,24 @@ impl Update {
         };
         fs::rename(file, dir.join(name))?;
         Ok(true)
+    }
+
+    pub fn discard(&self) {
+        self.discard_in(&folder());
+    }
+
+    fn discard_in(&self, dir: &Path) {
+        let pending = dir.join("pending.json");
+        // Different package formats share a cache. Only retire our own verified target.
+        if let Ok(bytes) = fs::read(&pending)
+            && let Ok(saved) = serde_json::from_slice::<Update>(&bytes)
+            && self.same_release(&saved)
+            && let Ok(name) = self.package.file_name(&self.version)
+        {
+            let _ = fs::remove_file(pending);
+            let _ = fs::remove_file(dir.join(name));
+            let _ = fs::remove_file(download::partial(dir, &self.sha256));
+        }
     }
 
     fn verified_file(&self, dir: &Path, key: &[u8; 44]) -> Result<(PathBuf, File)> {
@@ -277,6 +309,17 @@ pub struct Updater {
 }
 
 impl Updater {
+    pub fn ready(&self) -> Option<&Update> {
+        self.target
+            .as_ref()
+            .filter(|_| self.status == Status::Ready)
+    }
+
+    pub fn reminder(&self, prefs: &Prefs) -> Option<&Update> {
+        self.ready()
+            .filter(|target| prefs.dismissed_update.as_deref() != Some(&target.version))
+    }
+
     pub fn should_download(&self, prefs: &Prefs) -> bool {
         prefs.update_mode == UpdateMode::Download
             && self.status == Status::Available
@@ -456,6 +499,33 @@ mod tests {
     }
 
     #[test]
+    fn deferring_hides_only_the_current_reminder_and_keeps_the_tray_action() {
+        let (target, _) = signed_release();
+        let mut updater = Updater {
+            status: Status::Ready,
+            target: Some(target),
+            ..Updater::default()
+        };
+        let mut prefs = Prefs::default();
+        assert!(updater.reminder(&prefs).is_some());
+        prefs.dismissed_update = Some("1.2.3".into());
+        assert!(updater.reminder(&prefs).is_none());
+        assert!(updater.ready().is_some());
+        updater.target.as_mut().unwrap().version = "1.2.4".into();
+        assert!(updater.reminder(&prefs).is_some());
+        for status in [
+            Status::Available,
+            Status::Checking,
+            Status::Installing,
+            Status::InstallFailed,
+        ] {
+            updater.status = status;
+            assert!(updater.reminder(&prefs).is_none());
+            assert!(updater.ready().is_none());
+        }
+    }
+
+    #[test]
     fn signature_binds_file_name_version_and_digest_before_handoff() {
         let (signed, der) = signed_release();
         let name = signed.package.file_name(&signed.version).unwrap();
@@ -484,6 +554,28 @@ mod tests {
         fs::write(&path, b"tampered").unwrap();
         assert!(signed.verified_file(&dir, &der).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_withdrawn_release_cannot_reappear_from_the_cache_on_an_offline_restart() {
+        let (target, _) = signed_release();
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let pending = dir.join("pending.json");
+        let file = dir.join(target.package.file_name(&target.version).unwrap());
+        let partial = download::partial(&dir, &target.sha256);
+        fs::write(&file, b"original").unwrap();
+        fs::write(&partial, b"ori").unwrap();
+        fs::write(&pending, serde_json::to_vec(&target).unwrap()).unwrap();
+        let mut next = target.clone();
+        assert!(next.same_release(&target));
+        next.version = "1.2.4".into();
+        assert!(!next.same_release(&target));
+        next.discard_in(&dir);
+        assert!(pending.is_file() && file.is_file() && partial.is_file());
+        target.discard_in(&dir);
+        assert!(!pending.exists() && !file.exists() && !partial.exists());
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]

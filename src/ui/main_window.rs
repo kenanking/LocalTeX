@@ -798,7 +798,26 @@ impl gpui::Render for MainWindow {
             let win_w: f32 = viewport.width.into();
             (win_w - sidebar - super::detail::DETAIL_GUTTERS).max(112.)
         };
-        let workspace_h = workspace_height(viewport.height.into());
+        let reminder = if matches!(self.view, View::Library)
+            && !capturing
+            && !self.orig.open
+            && self.intake.is_none()
+            && !matches!(
+                status_kind,
+                theme::StatusKind::Busy | theme::StatusKind::Error
+            ) {
+            let state = self.state.read(cx);
+            state
+                .updater
+                .reminder(&state.prefs)
+                .filter(|_| {
+                    !state.models.busy() && state.update_blocker(self.board.has_ink()).is_none()
+                })
+                .map(|target| (target.version.clone(), target.package))
+        } else {
+            None
+        };
+        let workspace_h = workspace_height(viewport.height.into(), reminder.is_some());
         let detail = self.render_detail(capturing, copy_pane_w, workspace_h, window, cx);
         let orig_open = self.orig.open;
         let view = self.view.clone();
@@ -959,7 +978,7 @@ impl gpui::Render for MainWindow {
                         }))
                     }),
             )
-            .child(self.render_footer(status_kind, status_label, cx))
+            .child(self.render_footer(status_kind, status_label, reminder, window, cx))
             .when_some(intake, |d, overlay| d.child(overlay))
             .children(wipe_confirmation)
             .map(|content| super::chrome::client_frame(content, window))

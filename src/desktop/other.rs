@@ -11,16 +11,37 @@ use crate::identity::{APP_NAME, APP_SLUG};
 
 pub struct Tray {
     _icon: TrayIcon,
+    menu: Menu,
+    update: Option<MenuItem>,
     capture: MenuItem,
     show: MenuItem,
     quit: MenuItem,
 }
 
 impl Tray {
-    pub fn refresh_language(&self) {
+    pub fn refresh(&mut self, update: Option<String>) {
         self.capture.set_text(t("tray.capture"));
         self.show.set_text(t("tray.show"));
         self.quit.set_text(t("tray.quit"));
+        match (&self.update, update) {
+            (None, Some(label)) => {
+                let item = MenuItem::with_id("install-update", label, true, None);
+                if let Err(err) = self.menu.insert(&item, 2) {
+                    eprintln!("{APP_SLUG}: tray update item: {err}");
+                } else {
+                    self.update = Some(item);
+                }
+            }
+            (Some(item), Some(label)) => item.set_text(label),
+            (Some(item), None) => {
+                if let Err(err) = self.menu.remove(item) {
+                    eprintln!("{APP_SLUG}: remove tray update item: {err}");
+                } else {
+                    self.update = None;
+                }
+            }
+            (None, None) => {}
+        }
     }
 }
 
@@ -50,7 +71,7 @@ pub fn start_tray(tx: Sender<DesktopCmd>) -> Option<Tray> {
     }
 
     let tray = match TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(menu.clone()))
         .with_tooltip(APP_NAME)
         .with_icon(icon)
         .build()
@@ -70,6 +91,8 @@ pub fn start_tray(tx: Sender<DesktopCmd>) -> Option<Tray> {
                 DesktopCmd::Capture
             } else if event.id == MenuId::new("show") {
                 DesktopCmd::Show
+            } else if event.id == MenuId::new("install-update") {
+                DesktopCmd::InstallUpdate
             } else if event.id == MenuId::new("quit") {
                 DesktopCmd::Quit
             } else {
@@ -100,6 +123,8 @@ pub fn start_tray(tx: Sender<DesktopCmd>) -> Option<Tray> {
 
     Some(Tray {
         _icon: tray,
+        menu,
+        update: None,
         capture,
         show,
         quit,

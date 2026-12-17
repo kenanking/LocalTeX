@@ -157,6 +157,8 @@ pub struct Prefs {
     pub update_mode: UpdateMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_update: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed_update: Option<String>,
     #[serde(default)]
     pub inline_delim: InlineDelim,
     #[serde(default)]
@@ -204,6 +206,7 @@ impl Default for Prefs {
             launch_at_startup: false,
             update_mode: UpdateMode::default(),
             paused_update: None,
+            dismissed_update: None,
             inline_delim: InlineDelim::Dollar,
             block_delim: BlockDelim::Dollars,
             sidebar_width: default_sidebar_width(),
@@ -391,10 +394,12 @@ mod tests {
         for mode in [UpdateMode::Download, UpdateMode::Manual] {
             prefs.update_mode = mode;
             prefs.paused_update = Some("1.2.3".into());
+            prefs.dismissed_update = Some("1.2.2".into());
             let saved = serde_json::to_vec(&prefs).unwrap();
             let restored: Prefs = serde_json::from_slice(&saved).unwrap();
             assert_eq!(restored.update_mode, mode);
             assert_eq!(restored.paused_update.as_deref(), Some("1.2.3"));
+            assert_eq!(restored.dismissed_update.as_deref(), Some("1.2.2"));
         }
     }
 

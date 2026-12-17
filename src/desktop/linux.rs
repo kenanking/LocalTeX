@@ -10,7 +10,7 @@ use crate::icon;
 use crate::identity::{APP_NAME, APP_SLUG};
 
 pub fn start_tray(tx: Sender<DesktopCmd>) {
-    let tray = LocalTexTray { tx };
+    let tray = LocalTexTray { tx, update: None };
     match tray.spawn() {
         Ok(handle) => TRAY.with(|slot| *slot.borrow_mut() = Some(handle)),
         Err(err) => eprintln!("{APP_SLUG}: tray spawn: {err}"),
@@ -21,16 +21,17 @@ thread_local! {
     static TRAY: RefCell<Option<ksni::blocking::Handle<LocalTexTray>>> = const { RefCell::new(None) };
 }
 
-pub fn refresh_tray_language() {
+pub fn refresh_tray(update: Option<String>) {
     TRAY.with(|slot| {
         if let Some(handle) = slot.borrow().as_ref() {
-            handle.update(|_| {});
+            handle.update(move |tray| tray.update = update);
         }
     });
 }
 
 struct LocalTexTray {
     tx: Sender<DesktopCmd>,
+    update: Option<String>,
 }
 
 impl ksni::Tray for LocalTexTray {
@@ -66,7 +67,7 @@ impl ksni::Tray for LocalTexTray {
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::*;
-        vec![
+        let mut items = vec![
             StandardItem {
                 label: t("tray.capture"),
                 activate: Box::new(|this: &mut LocalTexTray| {
@@ -93,7 +94,21 @@ impl ksni::Tray for LocalTexTray {
                 ..Default::default()
             }
             .into(),
-        ]
+        ];
+        if let Some(label) = &self.update {
+            items.insert(
+                2,
+                StandardItem {
+                    label: label.clone(),
+                    activate: Box::new(|this: &mut LocalTexTray| {
+                        send(&this.tx, DesktopCmd::InstallUpdate);
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        items
     }
 }
 

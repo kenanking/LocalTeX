@@ -1051,6 +1051,9 @@ update.storage:
 update.footer_ready:
   en: "Update ready"
   zh-CN: "更新已就绪"
+update.reminder:
+  en: "LocalTeX %{version} is ready"
+  zh-CN: "LocalTeX %{version} 已就绪"
 update.footer_wait:
   en: "Waiting for model tasks"
   zh-CN: "等待模型任务结束"

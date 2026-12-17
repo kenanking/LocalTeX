@@ -21,6 +21,7 @@ impl AppState {
                 match result {
                     Ok(updater) => {
                         this.updater = updater;
+                        this.refresh_update_tray();
                         this.show_update_result(cx);
                         cx.notify();
                     }
@@ -47,13 +48,50 @@ impl AppState {
     }
 
     pub(super) fn show_update_result(&self, cx: &mut Context<Self>) {
-        if matches!(self.updater.status, Status::Updated | Status::InstallFailed)
-            && let Some(handle) = self.main_window.handle()
-        {
+        if matches!(self.updater.status, Status::Updated | Status::InstallFailed) {
+            self.open_update_details(cx);
+        }
+    }
+
+    fn open_update_details(&self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.main_window.handle() {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |view, window, cx| view.open_about(window, cx));
             });
         }
+    }
+
+    pub fn refresh_update_tray(&self) {
+        let label = self.updater.ready().map(|target| {
+            let action = crate::i18n::t(target.package.action_label());
+            format!("{action} · v{}", target.version)
+        });
+        crate::desktop::refresh_tray(label);
+    }
+
+    pub fn defer_update(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = &self.updater.target {
+            let version = target.version.clone();
+            self.update_prefs(cx, |prefs| prefs.dismissed_update = Some(version));
+        }
+    }
+
+    pub(super) fn install_from_tray(&mut self, cx: &mut Context<Self>) {
+        if self.updater.ready().is_none() || self.is_shutting_down() {
+            return;
+        }
+        let has_ink = self.main_window.handle().is_some_and(|handle| {
+            handle
+                .read(cx)
+                .map(|view| view.board.has_ink())
+                .unwrap_or(true)
+        });
+        if self.update_blocker(has_ink).is_some() {
+            self.restore_main(cx);
+            self.open_update_details(cx);
+            return;
+        }
+        self.install_update(has_ink, cx);
     }
 
     pub fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
@@ -82,13 +120,27 @@ impl AppState {
             return;
         }
         let previous = self.updater.status;
+        let cached = self.updater.target.clone();
         if !automatic {
             self.updater.status = Status::Checking;
+            self.refresh_update_tray();
             cx.notify();
         }
         let worker = DedicatedExecutor::new(&cx.background_executor().scheduler_executor());
         self.update_check = Some(cx.spawn(async move |this, cx| {
             let result = worker.spawn(async { update::check() }).await;
+            let unchanged = result
+                .as_ref()
+                .ok()
+                .and_then(|u| u.target.as_ref())
+                .zip(cached.as_ref())
+                .is_some_and(|(new, old)| new.same_release(old));
+            if result.is_ok()
+                && !unchanged
+                && let Some(old) = cached
+            {
+                cx.background_spawn(async move { old.discard() }).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.update_check = None;
                 match result {
@@ -97,8 +149,7 @@ impl AppState {
                             && ((previous == Status::Updated && updater.status == Status::Current)
                                 || (previous == Status::InstallFailed
                                     && updater.status == Status::Ready
-                                    && this.updater.target.as_ref().map(|t| &t.version)
-                                        == updater.target.as_ref().map(|t| &t.version)))
+                                    && unchanged))
                         {
                             return;
                         }
@@ -122,6 +173,7 @@ impl AppState {
                         this.updater.status = Status::CheckFailed(Problem::from_error(&err))
                     }
                 };
+                this.refresh_update_tray();
                 cx.notify();
             });
         }));
@@ -169,6 +221,7 @@ impl AppState {
                     Ok(true) => {
                         updater.status = Status::Ready;
                         updater.transfer = Transfer::default();
+                        this.refresh_update_tray();
                     }
                     Ok(false) => updater.transfer.phase = Phase::Paused,
                     Err(err) => updater.transfer.phase = Phase::Failed(Problem::from_error(&err)),
@@ -214,6 +267,7 @@ impl AppState {
         let target = self.updater.target.clone().unwrap();
         self.update_check = None;
         self.updater.status = Status::Installing;
+        self.refresh_update_tray();
         cx.notify();
         if target.package == Package::Setup {
             self.quit_after_save(Some(target), cx);
@@ -224,6 +278,8 @@ impl AppState {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(path) => {
                     this.updater.status = Status::Ready;
+                    this.defer_update(cx);
+                    this.refresh_update_tray();
                     if let Some(path) = path {
                         cx.reveal_path(&path);
                     }
@@ -247,6 +303,9 @@ impl AppState {
             }
             Some(_) => self.updater.status = Status::InstallFailed,
         }
+        self.refresh_update_tray();
+        self.restore_main(cx);
+        self.open_update_details(cx);
         cx.notify();
     }
 }

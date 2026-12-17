@@ -436,5 +436,5 @@ fn patch_ui_lang(state: &Entity<AppState>, cx: &mut App, lang: UiLang) {
     i18n::set_language(lang);
     state.update(cx, |s, cx| s.update_prefs(cx, |p| p.ui_lang = lang));
     crate::set_app_menus(cx);
-    crate::desktop::refresh_tray_language();
+    state.read(cx).refresh_update_tray();
 }

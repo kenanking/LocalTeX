@@ -340,11 +340,11 @@ fn update_card(
             move |_, cx| action.update(cx, |app, cx| app.download_update(false, cx)),
         )),
         Status::Ready | Status::InstallFailed => {
-            let label = match updater.target.as_ref().unwrap().package {
-                Package::Setup if updater.status == Status::InstallFailed => "update.retry",
-                Package::Setup => "update.install",
-                Package::Deb => "update.open_deb",
-                _ => "update.open_dir",
+            let package = updater.target.as_ref().unwrap().package;
+            let label = if package == Package::Setup && updater.status == Status::InstallFailed {
+                "update.retry"
+            } else {
+                package.action_label()
             };
             let mut button = action_btn(
                 "app-install",
@@ -364,11 +364,13 @@ fn update_card(
                 .when(block.is_some(), |d| {
                     d.bg(rgb(theme::ACCENT)).text_color(rgb(theme::ON_ACCENT))
                 });
+            let later = state.clone();
             row.child(ghost_btn(
                 "app-later",
                 t("update.later"),
                 true,
-                |window, cx| {
+                move |window, cx| {
+                    later.update(cx, |app, cx| app.defer_update(cx));
                     window.dispatch_action(Box::new(crate::actions::CloseSheet), cx);
                 },
             ))

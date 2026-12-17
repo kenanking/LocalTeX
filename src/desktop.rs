@@ -41,6 +41,7 @@ pub enum DesktopCmd {
     Capture,
     Show,
     Reveal,
+    InstallUpdate,
     Quit,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     ServiceFailed(&'static str),
@@ -384,18 +385,18 @@ pub fn reassert_hidden_os_cursor() {
     linux::reassert_hidden_os_cursor();
 }
 
-/// Refresh existing native menu items on the UI thread after a locale change.
-pub fn refresh_tray_language() {
+/// Keep the localized native menu in sync on the UI thread.
+pub fn refresh_tray(update: Option<String>) {
     #[cfg(target_os = "linux")]
-    linux::refresh_tray_language();
+    linux::refresh_tray(update);
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     SERVICES.with(|slot| {
         if let Some(tray) = slot
-            .borrow()
-            .as_ref()
-            .and_then(|services| services._tray.as_ref())
+            .borrow_mut()
+            .as_mut()
+            .and_then(|services| services._tray.as_mut())
         {
-            tray.refresh_language();
+            tray.refresh(update);
         }
     });
 }
