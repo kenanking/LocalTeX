@@ -12,8 +12,9 @@ use super::detail::{DETAIL_GUTTERS, MIN_SPLIT_W};
 use super::main_window::MainWindow;
 use super::scroll::{Bar, ScrollArea};
 use super::theme;
+use super::tooltip::{Group, Tip, Tooltip};
 use super::widgets::{
-    IconBtnSize, IconKind, Tooltip, ghost_btn, icon_btn_sized, missing_image_slot, section_label,
+    Control, IconBtnSize, IconKind, ghost_btn, icon_btn_sized, missing_image_slot, section_label,
     seg_item, segmented,
 };
 use super::window_drag::WindowDrag;
@@ -180,6 +181,7 @@ impl MainWindow {
                                 hit: px(24.),
                                 glyph: px(14.),
                                 kbd: None,
+                                group: Group::Single,
                             },
                             move |_, cx| search.update(cx, |field, cx| field.clear(cx)),
                         ))
@@ -300,8 +302,12 @@ impl MainWindow {
                                 list_focus.clone(),
                                 state_ent.clone(),
                             )
-                            .when(selected && keyboard_focus, |d| {
-                                d.border_color(rgb(theme::ACCENT))
+                            .map(|mut control| {
+                                if selected && keyboard_focus {
+                                    control.element =
+                                        control.element.border_color(rgb(theme::ACCENT));
+                                }
+                                control
                             })
                             .into_any_element()
                         })
@@ -384,6 +390,7 @@ impl MainWindow {
                 hit: px(22.),
                 glyph: px(14.),
                 kbd: None,
+                group: Group::Single,
             },
             move |window, cx| {
                 entity.update(cx, |this, cx| this.toggle_sidebar(window, cx));
@@ -427,10 +434,11 @@ fn history_row(
     thumb: Option<std::sync::Arc<gpui::RenderImage>>,
     list_focus: gpui::FocusHandle,
     state_ent: gpui::Entity<crate::state::AppState>,
-) -> gpui::Stateful<gpui::Div> {
+) -> Control {
     let doc = state.doc(id);
     let missing = doc.is_some_and(|d| matches!(d.image, ImageSlot::Missing)) && thumb.is_none();
-    let title = doc.map(|d| d.first_line()).unwrap_or_default();
+    let title = SharedString::from(doc.map(|d| d.first_line()).unwrap_or_default());
+    let title_text = gpui::StyledText::new(title.clone());
     let age = doc.map(|d| d.age_label()).unwrap_or_default();
     let (row_h, thumb_w, thumb_h) = if collapsed {
         (COLLAPSED_ROW_H, COLLAPSED_THUMB_W, COLLAPSED_THUMB_H)
@@ -438,11 +446,55 @@ fn history_row(
         (ROW_HEIGHT_PX, 56.0, 40.0)
     };
 
-    div()
+    let tip = doc.map(|doc| {
+        let state = state_ent.clone();
+        let created_at = doc.created_at;
+        let size = doc.image.pixels().map(|image| image.dimensions());
+        let on_disk = matches!(doc.image, ImageSlot::OnDisk);
+        let title = title.clone();
+        let layout = title_text.layout().clone();
+        let mut tip = Tip::new(Group::History, move |cx| {
+            let clipped = collapsed || layout.text() != title.as_ref();
+            let title = if clipped && !title.is_empty() {
+                format!("{title}\n")
+            } else {
+                String::new()
+            };
+            Some(cx.new(|cx| {
+                if on_disk {
+                    let dimensions = state.read(cx).stored_image_dimensions(id, cx);
+                    let prefix = title.clone();
+                    cx.spawn(async move |tooltip, cx| {
+                        if let Some(size) = dimensions.await {
+                            let _ = tooltip.update(cx, |tooltip: &mut Tooltip, cx| {
+                                tooltip.label =
+                                    format!("{prefix}{}", history_metadata(created_at, Some(size)))
+                                        .into();
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                }
+                Tooltip::new(format!("{title}{}", history_metadata(created_at, size)))
+            }))
+        });
+        if selected {
+            tip.focus = Some(list_focus.clone());
+        }
+        tip
+    });
+    let element = div()
         .id(SharedString::from(id.to_string()))
         .role(gpui::Role::ListBoxOption)
-        .aria_label(title.clone())
+        .aria_label(title)
         .aria_selected(selected)
+        .when_some(doc, |d, doc| {
+            d.aria_description(history_metadata(
+                doc.created_at,
+                doc.image.pixels().map(|image| image.dimensions()),
+            ))
+        })
         .when(selected, |d| d.aria_active_descendant())
         .w_full()
         .h(px(row_h))
@@ -457,31 +509,6 @@ fn history_row(
         .cursor_pointer()
         .when(selected, |d| d.bg(theme::accent_soft()))
         .when(!selected, |d| d.hover(|d| d.bg(theme::row_hover())))
-        .when_some(doc, |d, doc| {
-            let state = state_ent.clone();
-            let created_at = doc.created_at;
-            let size = doc.image.pixels().map(|image| image.dimensions());
-            let on_disk = matches!(doc.image, ImageSlot::OnDisk);
-            d.tooltip(move |_, cx| {
-                cx.new(|cx| {
-                    if on_disk {
-                        let dimensions = state.read(cx).stored_image_dimensions(id, cx);
-                        cx.spawn(async move |tooltip, cx| {
-                            if let Some(size) = dimensions.await {
-                                let _ = tooltip.update(cx, |tooltip, cx| {
-                                    *tooltip =
-                                        Tooltip::new(history_metadata(created_at, Some(size)));
-                                    cx.notify();
-                                });
-                            }
-                        })
-                        .detach();
-                    }
-                    Tooltip::new(history_metadata(created_at, size))
-                })
-                .into()
-            })
-        })
         .on_a11y_action(gpui::AccessibleAction::Click, {
             let state_ent = state_ent.clone();
             let list_focus = list_focus.clone();
@@ -531,7 +558,7 @@ fn history_row(
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_color(rgb(theme::TEXT))
-                            .child(SharedString::from(title)),
+                            .child(title_text),
                     )
                     .child(
                         div()
@@ -540,7 +567,12 @@ fn history_row(
                             .child(SharedString::from(age)),
                     ),
             )
-        })
+        });
+    Control {
+        element,
+        tip,
+        enabled: true,
+    }
 }
 
 #[cfg(test)]

@@ -7,9 +7,10 @@ use crate::prefs::UpdateMode;
 use crate::state::AppState;
 use crate::ui::icon_motion::IconButton;
 use crate::ui::theme;
+use crate::ui::tooltip::Group;
 use crate::ui::transfers::{bar, link, mb, phase_label, problem_hint, transfer_btn};
 use crate::ui::widgets::{
-    IconKind, Tooltip, action_btn, ghost_btn, setting_row, settings_card, settings_group, switch,
+    Control, IconKind, action_btn, ghost_btn, setting_row, settings_card, settings_group, switch,
 };
 use crate::update::{Package, Status, Updater, VERSION, check_error};
 
@@ -64,12 +65,21 @@ pub(super) fn page(
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
                         .text_ellipsis()
-                        .tooltip(Tooltip::text(if commit.is_empty() {
-                            t("settings.git_unavailable_tip")
-                        } else {
-                            commit.to_string()
-                        }))
-                        .child(version),
+                        .child(version.clone())
+                        .map(|d| {
+                            Control::info(
+                                d,
+                                Group::Single,
+                                if commit.is_empty() {
+                                    format!("{version}\n{}", t("settings.git_unavailable_tip"))
+                                } else {
+                                    format!(
+                                        "{} {VERSION} · {os} {arch}\n{commit}",
+                                        t("update.version")
+                                    )
+                                },
+                            )
+                        }),
                 ),
         )
         .child(ghost_btn("about-license", "MIT License", true, |_, cx| {

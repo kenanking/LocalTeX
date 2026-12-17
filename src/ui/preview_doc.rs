@@ -402,6 +402,7 @@ impl MainWindow {
                                 hit: px(28.),
                                 glyph: px(15.),
                                 kbd: None,
+                                group: crate::ui::tooltip::Group::Single,
                             },
                             move |_, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(

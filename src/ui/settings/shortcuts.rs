@@ -228,6 +228,7 @@ fn shortcut_row(
                             hit: px(24.),
                             glyph: px(14.),
                             kbd: None,
+                            group: crate::ui::tooltip::Group::Shortcut(id.as_str()),
                         },
                         move |_, cx| {
                             cx.stop_propagation();
@@ -256,6 +257,7 @@ fn shortcut_row(
                             hit: px(24.),
                             glyph: px(14.),
                             kbd: None,
+                            group: crate::ui::tooltip::Group::Shortcut(id.as_str()),
                         },
                         move |_, cx| {
                             cx.stop_propagation();

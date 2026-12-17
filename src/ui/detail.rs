@@ -119,7 +119,6 @@ impl MainWindow {
         let (preview_w, pad_x) = preview_column(copy_pane_w, side_w, snap.reading_cap);
         let preview = self.preview_element(doc_id, &snap.status, preview_w, cx);
         let copied = self.copied.filter(|(id, _)| *id == doc_id);
-        let orig_hover = self.orig.strip_hover;
         let image_missing = snap.image_missing;
         let can_retry = snap.can_retry
             && !self
@@ -166,13 +165,13 @@ impl MainWindow {
             OrigStripFrame {
                 doc_id,
                 full,
-                hovered: orig_hover,
                 copied: orig_copied,
                 reveal_enabled,
                 missing: image_missing,
                 strip_h,
                 max_h,
             },
+            window,
             cx,
         );
 

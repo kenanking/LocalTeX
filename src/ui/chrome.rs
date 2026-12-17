@@ -10,6 +10,7 @@ use gpui::{Pixels, Point, ResizeEdge, Size, Tiling, point};
 use super::icon_motion::IconButton;
 use super::main_window::{MainWindow, View};
 use super::theme;
+use super::tooltip::{Group, Tip};
 use super::widgets::{IconKind, action_btn, ghost_btn, icon_btn, status_dot};
 use crate::doc::DocStatus;
 use crate::download::Phase;
@@ -87,6 +88,11 @@ impl MainWindow {
     }
 
     fn render_caption(&self, window: &Window) -> impl IntoElement + use<> {
+        let maximize = if window.is_maximized() {
+            t("chrome.restore")
+        } else {
+            t("chrome.maximize")
+        };
         let close_state = self.state.clone();
         let minimize_state = self.state.clone();
         // Move only after the pointer actually travels. Starting a compositor
@@ -145,49 +151,41 @@ impl MainWindow {
             )
             .child(div().flex_1())
             .child(
-                window_control(
-                    "window-minimize",
-                    t("chrome.minimize"),
-                    false,
-                    move |window, cx| {
+                IconButton::plain(
+                    window_control("window-minimize", false, move |window, cx| {
                         minimize_state.update(cx, |state, cx| {
                             state.minimize_main(window, cx);
                         });
-                    },
+                    })
+                    .child(div().w(px(11.)).h(px(1.)).bg(rgb(theme::TEXT)))
+                    .aria_label(t("chrome.minimize")),
+                    true,
                 )
-                .child(div().w(px(11.)).h(px(1.)).bg(rgb(theme::TEXT))),
+                .tip(Tip::text(Group::Caption, t("chrome.minimize"))),
             )
             .child(
-                window_control(
-                    "window-maximize",
-                    if window.is_maximized() {
-                        t("chrome.restore")
-                    } else {
-                        t("chrome.maximize")
-                    },
-                    false,
-                    |window, _| window.zoom_window(),
+                IconButton::plain(
+                    window_control("window-maximize", false, |window, _| window.zoom_window())
+                        .child(
+                            div()
+                                .size(px(10.))
+                                .border_1()
+                                .border_color(rgb(theme::TEXT)),
+                        )
+                        .aria_label(maximize.clone()),
+                    true,
                 )
-                .child(
-                    div()
-                        .size(px(10.))
-                        .border_1()
-                        .border_color(rgb(theme::TEXT)),
-                ),
+                .tip(Tip::text(Group::Caption, maximize)),
             )
             .child(
                 IconButton::new(
-                    window_control(
-                        "window-close",
-                        t("chrome.close"),
-                        true,
-                        move |window, cx| {
-                            let action = close_state.read(cx).prefs.close_action;
-                            close_state.update(cx, |state, cx| {
-                                state.handle_main_close(action, window, cx);
-                            });
-                        },
-                    ),
+                    window_control("window-close", true, move |window, cx| {
+                        let action = close_state.read(cx).prefs.close_action;
+                        close_state.update(cx, |state, cx| {
+                            state.handle_main_close(action, window, cx);
+                        });
+                    })
+                    .aria_label(t("chrome.close")),
                     true,
                     |d, frame| {
                         d.child(
@@ -198,7 +196,7 @@ impl MainWindow {
                         )
                     },
                 )
-                .mouse_only(),
+                .tip(Tip::text(Group::Caption, t("chrome.close"))),
             )
     }
 
@@ -558,7 +556,6 @@ fn transfer_status(phase: Phase) -> theme::StatusKind {
 
 fn window_control(
     id: &'static str,
-    hint: impl Into<SharedString>,
     close: bool,
     on_click: impl Fn(&mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
@@ -582,7 +579,8 @@ fn window_control(
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| on_click(window, cx))
-        .tooltip(super::widgets::Tooltip::text(hint))
+        .role(gpui::Role::Button)
+        .focus_visible(theme::focus_ring)
 }
 
 pub(crate) fn client_frame(content: impl IntoElement, window: &mut Window) -> AnyElement {

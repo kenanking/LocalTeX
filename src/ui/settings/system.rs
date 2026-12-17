@@ -3,10 +3,12 @@ use gpui::{
     relative, rgb, svg,
 };
 
+use super::super::icon_motion::IconButton;
 use super::super::theme;
+use super::super::tooltip::{Group, Tip, Tooltip};
 use super::super::transfers::{bar, link, mb, model_button, model_name, phase_label, problem_hint};
 use super::super::widgets::{
-    IconKind, Tooltip, ghost_btn, section_label, settings_card, settings_group,
+    Control, IconKind, ghost_btn, section_label, settings_card, settings_group,
 };
 use super::SettingsPane;
 use crate::download::Phase;
@@ -32,6 +34,7 @@ pub(super) fn system_page(
         (Some(used), Some(total)) => {
             let rss = snap.app_rss.unwrap_or(0).min(used);
             composition_block(
+                Group::Memory,
                 t("settings.memory"),
                 mem_label,
                 total,
@@ -74,6 +77,7 @@ pub(super) fn system_page(
             ));
         }
         panel = panel.child(composition_block(
+            Group::Disk,
             t("settings.app_data"),
             fmt_bytes(disk.app_footprint()),
             disk.app_footprint(),
@@ -349,8 +353,8 @@ pub(super) fn model_group(
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
                         .text_ellipsis()
-                        .tooltip(Tooltip::text(format!("{manifest} · {path}")))
-                        .child(path),
+                        .child(path.clone())
+                        .map(|d| Control::info(d, Group::Path, format!("{manifest} · {path}"))),
                 );
             }
             d.child(details)
@@ -424,7 +428,10 @@ fn pack_line(
         )
     };
     let identity = pack_identity(available, declared, observed);
-    let tip = pack_tooltip(&identity, detail);
+    let tip = SharedString::from(pack_tooltip(&identity, detail));
+    let text = gpui::StyledText::new(identity.clone());
+    let layout = text.layout().clone();
+    let has_detail = detail.is_some_and(|s| !s.is_empty());
     div()
         .id(id)
         .flex()
@@ -432,7 +439,6 @@ fn pack_line(
         .gap_2()
         .w_full()
         .min_w_0()
-        .tooltip(Tooltip::text(tip))
         .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
         .child(
             div()
@@ -447,14 +453,30 @@ fn pack_line(
             div()
                 .flex_1()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
+                .text_ellipsis()
                 .text_xs()
                 .font_family("monospace")
                 .text_color(rgb(theme::MUTED))
-                .child(SharedString::from(identity)),
+                .child(text),
         )
         .child(status_text(label, color))
+        .map(|d| {
+            if !has_detail && !available {
+                return d.into_any_element();
+            }
+            IconButton::plain(
+                d.role(gpui::Role::Group)
+                    .aria_label(name)
+                    .aria_description(tip.clone())
+                    .focus_visible(theme::focus_ring),
+                true,
+            )
+            .tip(Tip::new(Group::Models, move |cx| {
+                (has_detail || layout.text() != identity)
+                    .then(|| cx.new(|_| Tooltip::new(tip.clone())))
+            }))
+            .into_any_element()
+        })
 }
 
 fn pack_identity(available: bool, declared: Option<&str>, observed: Option<&str>) -> String {
@@ -799,21 +821,13 @@ fn stat_line(label: impl Into<SharedString>, frac: Option<f32>, value: String) -
 
 fn cpu_line(snap: &SysSnapshot) -> AnyElement {
     let hist = &snap.cpu_hist;
-    let mut graph = div()
-        .id("cpu-spark")
-        .w_full()
-        .h(px(18.))
-        .flex()
-        .gap(px(1.))
-        .tooltip(Tooltip::text(
-            rust_i18n::t!(
-                "settings.cpu_history",
-                n = crate::sysmon::CPU_HIST_LEN as u64
-                    * crate::sysmon::SAMPLE_INTERVAL.as_millis() as u64
-                    / 1000
-            )
-            .into_owned(),
-        ));
+    let mut graph = div().id("cpu-spark").w_full().h(px(18.)).flex().gap(px(1.));
+    let tip = rust_i18n::t!(
+        "settings.cpu_history",
+        n = crate::sysmon::CPU_HIST_LEN as u64 * crate::sysmon::SAMPLE_INTERVAL.as_millis() as u64
+            / 1000
+    )
+    .into_owned();
     // Full-height slots give the flex_1 bars a shared baseline.
     for _ in hist.len()..crate::sysmon::CPU_HIST_LEN {
         graph = graph.child(spark_slot(1., theme::ACCENT));
@@ -824,7 +838,7 @@ fn cpu_line(snap: &SysSnapshot) -> AnyElement {
     }
     stat_row_shell(
         t("settings.cpu"),
-        graph.into_any_element(),
+        Control::info(graph, Group::Cpu, tip).into_any_element(),
         snap.cpu_pct
             .map(|p| format!("{p:.0}%"))
             .unwrap_or_else(|| "—".into()),
@@ -861,6 +875,7 @@ fn hairline() -> AnyElement {
 }
 
 fn composition_block(
+    group: Group,
     row_label: impl Into<SharedString>,
     value: String,
     denom: u64,
@@ -892,7 +907,7 @@ fn composition_block(
                 .when(i == 0, |d| d.rounded_l(cap))
                 .when(i == last, |d| d.rounded_r(cap))
                 .bg(rgb(color))
-                .tooltip(Tooltip::text(format!("{label} — {}", fmt_bytes(bytes)))),
+                .map(|d| Control::info(d, group, format!("{label} — {}", fmt_bytes(bytes)))),
         );
         legend = legend.child(
             div()

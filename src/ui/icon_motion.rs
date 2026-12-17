@@ -5,7 +5,8 @@ use std::time::Instant;
 use gpui::{App, AssetSource, Div, FocusHandle, Stateful, Svg, Window, prelude::*, svg};
 
 use super::scroll::reduced_motion;
-use super::widgets::{ButtonElement, IconKind};
+use super::tooltip::Tip;
+use super::widgets::{Control, IconKind};
 use crate::icon::Assets;
 
 type Button = Stateful<Div>;
@@ -17,6 +18,7 @@ pub(super) struct IconButton {
     enabled: bool,
     tab_stop: bool,
     content: Option<ButtonContent>,
+    tip: Option<Tip>,
 }
 
 struct Playback {
@@ -32,6 +34,7 @@ impl IconButton {
             enabled,
             tab_stop: true,
             content: None,
+            tip: None,
         }
     }
 
@@ -46,6 +49,11 @@ impl IconButton {
         }
     }
 
+    pub fn tip(mut self, tip: Tip) -> Self {
+        self.tip = Some(tip);
+        self
+    }
+
     pub fn mouse_only(mut self) -> Self {
         self.tab_stop = false;
         self
@@ -55,45 +63,50 @@ impl IconButton {
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut element = self.element;
-        let Some(content) = self.content else {
-            return ButtonElement {
-                element,
-                enabled: self.enabled,
-            };
-        };
+        let mut tip = self.tip;
+        let animate = self.enabled && self.content.is_some() && !reduced_motion(cx);
         let mut elapsed = None;
-        if self.enabled && !reduced_motion(cx) {
+        if tip.is_some() || animate {
             let id = gpui::Element::id(&element).unwrap();
             let playback = window.use_keyed_state(id, cx, |_, cx| Playback {
                 focus: self.tab_stop.then(|| cx.focus_handle().tab_stop(true)),
                 focused: false,
                 started: None,
             });
-            playback.update(cx, |state, _| {
-                if let Some(handle) = &state.focus {
-                    let focused = handle.is_focused(window) && window.last_input_was_keyboard();
-                    if focused && !state.focused {
-                        state.started = Some(Instant::now());
-                    }
-                    state.focused = focused;
-                }
-                elapsed = state.started.map(|start| start.elapsed().as_millis());
-            });
             if let Some(handle) = &playback.read(cx).focus {
                 element = element.track_focus(handle);
-            }
-            element = element.on_hover(move |hover, _, cx| {
-                if *hover {
-                    playback.update(cx, |state, cx| {
-                        state.started = Some(Instant::now());
-                        cx.notify();
-                    });
+                if let Some(tip) = &mut tip {
+                    tip.focus = Some(handle.clone());
                 }
-            });
+            }
+            if animate {
+                playback.update(cx, |state, _| {
+                    if let Some(handle) = &state.focus {
+                        let focused = handle.is_focused(window) && window.last_input_was_keyboard();
+                        if focused && !state.focused {
+                            state.started = Some(Instant::now());
+                        }
+                        state.focused = focused;
+                    }
+                    elapsed = state.started.map(|start| start.elapsed().as_millis());
+                });
+                element = element.on_hover(move |hover, _, cx| {
+                    if *hover {
+                        playback.update(cx, |state, cx| {
+                            state.started = Some(Instant::now());
+                            cx.notify();
+                        });
+                    }
+                });
+            }
         }
-        ButtonElement {
-            element: content(element, Frame { window, elapsed }),
+        if let Some(content) = self.content {
+            element = content(element, Frame { window, elapsed });
+        }
+        Control {
+            element,
             enabled: self.enabled,
+            tip,
         }
     }
 }

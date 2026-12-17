@@ -25,6 +25,7 @@ use super::settings::{SettingsPane, SettingsTab};
 use super::source_editor::SourceEditor;
 use super::source_panel::SourceBinding;
 use super::theme;
+use super::tooltip::Tooltips;
 use super::window_drag::{WindowDrag, WindowDragCatcher};
 use crate::actions::{
     Capture, CloseSheet, CloseWindow, CopyExport, DeleteSelected, OpenDocx, OpenSettings,
@@ -80,6 +81,7 @@ pub struct MainWindow {
     focus: FocusHandle,
     pub(crate) snip_list_focus: FocusHandle,
     pub(crate) orig_focus: FocusHandle,
+    pub(super) strip_focus: FocusHandle,
     pub(crate) draw_focus: FocusHandle,
     pub(crate) search: Entity<SearchField>,
     pub(crate) media: WindowMedia,
@@ -89,6 +91,7 @@ pub struct MainWindow {
     pub(crate) settings: Entity<SettingsPane>,
     pub(crate) copied: Option<(Uuid, CopyKind)>,
     copied_epoch: u64,
+    pub(super) tips: Rc<RefCell<Tooltips>>,
     pub(crate) orig: OrigView,
     pub(crate) orig_strip: OrigStrip,
     pub(crate) preview: PreviewPane,
@@ -103,9 +106,12 @@ pub struct MainWindow {
 impl MainWindow {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         refresh_preferences(cx);
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 refresh_preferences(cx);
+                cx.notify();
+            } else {
+                *this.tips.borrow_mut() = Tooltips::default();
                 cx.notify();
             }
         })
@@ -188,6 +194,7 @@ impl MainWindow {
             focus,
             snip_list_focus,
             orig_focus,
+            strip_focus: cx.focus_handle().tab_stop(true),
             draw_focus,
             search,
             media: WindowMedia::new(window.scale_factor()),
@@ -197,6 +204,7 @@ impl MainWindow {
             settings,
             copied: None,
             copied_epoch: 0,
+            tips: Rc::default(),
             orig: OrigView::new(),
             orig_strip: OrigStrip::new(),
             preview: PreviewPane::new(),
@@ -746,6 +754,7 @@ impl Focusable for MainWindow {
 
 impl gpui::Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tips.borrow_mut().begin_frame();
         self.search.update(cx, |field, cx| {
             field.set_placeholder(t("history.search_placeholder"), cx);
         });
@@ -889,6 +898,19 @@ impl gpui::Render for MainWindow {
             .on_action(cx.listener(Self::paste_snip))
             .on_action(cx.listener(Self::start_draw))
             .on_action(cx.listener(Self::open_settings))
+            .capture_action(cx.listener(|this, _: &CloseSheet, _, cx| {
+                if this.tips.borrow_mut().dismiss() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    && this.tips.borrow_mut().dismiss()
+                {
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(Self::close_sheet))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::open_docx))
@@ -972,6 +994,7 @@ impl gpui::Render for MainWindow {
             .child(self.render_footer(status_kind, status_label, reminder, window, cx))
             .when_some(intake, |d, overlay| d.child(overlay))
             .children(wipe_confirmation)
+            .child(Tooltips::overlay(self.tips.clone()))
             .map(|content| super::chrome::client_frame(content, window))
     }
 }

@@ -44,7 +44,6 @@ impl OrigStrip {
 pub(crate) struct OrigStripFrame {
     pub doc_id: Uuid,
     pub full: Option<Arc<RenderImage>>,
-    pub hovered: bool,
     pub copied: bool,
     pub reveal_enabled: bool,
     pub missing: bool,
@@ -56,12 +55,12 @@ impl MainWindow {
     pub(crate) fn render_orig_strip(
         &self,
         frame: OrigStripFrame,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let OrigStripFrame {
             doc_id,
             full,
-            hovered,
             copied,
             reveal_enabled,
             missing,
@@ -90,6 +89,10 @@ impl MainWindow {
                 .into_any()
         } else {
             let entity = cx.entity();
+            let keyboard_focus =
+                window.last_input_was_keyboard() && self.strip_focus.contains_focused(window, cx);
+            let show_actions =
+                keyboard_focus || (self.orig.strip_hover && !window.last_input_was_touch());
             div()
                 .id("orig-thumb")
                 .size_full()
@@ -97,7 +100,11 @@ impl MainWindow {
                 .rounded_md()
                 .bg(rgb(theme::BG_SUNKEN))
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(if keyboard_focus {
+                    theme::ACCENT
+                } else {
+                    theme::BORDER
+                }))
                 .when_some(full.clone(), |d, img_data| {
                     d.child(
                         canvas(
@@ -124,6 +131,9 @@ impl MainWindow {
                     d.child(
                         div()
                             .id("orig-hit")
+                            .track_focus(&self.strip_focus)
+                            .role(gpui::Role::Button)
+                            .aria_label(t("orig.open"))
                             .absolute()
                             .top_0()
                             .left_0()
@@ -145,7 +155,7 @@ impl MainWindow {
                             .justify_end()
                             .pt(px(8.))
                             .pr(px(8.))
-                            .when(hovered, |d| {
+                            .when(show_actions, |d| {
                                 d.child(
                                     div()
                                         .id("strip-actions")

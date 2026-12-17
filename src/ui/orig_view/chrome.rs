@@ -4,7 +4,8 @@ use uuid::Uuid;
 use super::super::icon_motion::IconButton;
 use super::super::main_window::MainWindow;
 use super::super::theme;
-use super::super::widgets::{IconKind, Tooltip};
+use super::super::tooltip::{Group, Tip};
+use super::super::widgets::IconKind;
 use crate::i18n::t;
 
 pub(crate) fn hud_pill() -> gpui::Div {
@@ -29,6 +30,11 @@ pub(crate) fn orig_hud_disc(
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl gpui::IntoElement {
     let id = id.into();
+    let group = if icon == IconKind::Close {
+        Group::Viewer
+    } else {
+        Group::Strip
+    };
     let tooltip = tooltip.into();
     let element = div()
         .id(id.clone())
@@ -48,12 +54,12 @@ pub(crate) fn orig_hud_disc(
         .border_color(rgba(0xffffff14))
         .cursor_pointer()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(Tooltip::text(tooltip))
         .on_click(on_click)
         .hover(|d| d.bg(theme::hud_pill_hover()));
     IconButton::new(element, true, move |d, frame| {
         d.child(frame.svg(icon).size(px(14.)).text_color(rgb(0xffffff)))
     })
+    .tip(Tip::text(group, tooltip))
 }
 
 /// Compact light disc for the source-editor toolbar on paper, not the overlay HUD.
@@ -80,12 +86,12 @@ pub(crate) fn source_hud_disc(
         .justify_center()
         .cursor_pointer()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(Tooltip::text(tooltip))
         .when(enabled, |d| d.on_click(on_click))
         .hover(|d| d.bg(rgb(theme::ACCENT_SOFT_FILL)));
     IconButton::new(element, enabled, move |d, frame| {
         d.child(frame.svg(icon).size(px(12.)).text_color(rgb(theme::TEXT)))
     })
+    .tip(Tip::text(Group::Source, tooltip))
 }
 
 /// Outlined 24px disc, sits outside the source HUD pill (Done).
@@ -115,7 +121,6 @@ pub(crate) fn source_done_disc(
         .border_color(rgb(theme::BORDER))
         .cursor_pointer()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(Tooltip::text(tooltip))
         .on_click(on_click)
         .hover(|d| {
             d.bg(rgb(theme::ACCENT_SOFT_FILL))
@@ -124,6 +129,7 @@ pub(crate) fn source_done_disc(
     IconButton::new(element, true, move |d, frame| {
         d.child(frame.svg(icon).size(px(13.)).text_color(rgb(theme::TEXT)))
     })
+    .tip(Tip::text(Group::Source, tooltip))
 }
 
 pub(crate) fn source_hud_bar() -> gpui::Div {
@@ -151,6 +157,11 @@ pub(crate) fn orig_action_capsule(
     cx: &mut Context<MainWindow>,
 ) -> impl gpui::IntoElement + use<> {
     let entity = cx.entity();
+    let group = if id_prefix == "strip" {
+        Group::Strip
+    } else {
+        Group::Viewer
+    };
     div()
         .id(SharedString::from(format!("{id_prefix}-capsule")))
         .h(px(28.))
@@ -166,6 +177,7 @@ pub(crate) fn orig_action_capsule(
         .border_color(rgba(0xffffff47))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(orig_capsule_btn(
+            group,
             SharedString::from(format!("{id_prefix}-copy")),
             if copy_flashed {
                 IconKind::Check
@@ -185,6 +197,7 @@ pub(crate) fn orig_action_capsule(
         ))
         .child(orig_capsule_sep())
         .child(orig_capsule_btn(
+            group,
             SharedString::from(format!("{id_prefix}-save")),
             IconKind::Save,
             t("orig.save_as"),
@@ -201,6 +214,7 @@ pub(crate) fn orig_action_capsule(
         ))
         .child(orig_capsule_sep())
         .child(orig_capsule_btn(
+            group,
             SharedString::from(format!("{id_prefix}-reveal")),
             IconKind::Folder,
             if reveal_enabled {
@@ -225,14 +239,19 @@ fn orig_capsule_sep() -> gpui::Div {
 }
 
 fn orig_capsule_btn(
+    group: Group,
     id: SharedString,
     icon: IconKind,
     label: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl gpui::IntoElement {
+    let label = label.into();
     let element = div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .focus_visible(|d| theme::focus_ring(d).bg(theme::hud_pill_hover()))
         .w(px(26.))
         .h(px(22.))
         .rounded_full()
@@ -240,7 +259,6 @@ fn orig_capsule_btn(
         .items_center()
         .justify_center()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(Tooltip::text(label))
         .when(enabled, |d| {
             d.cursor_pointer()
                 .hover(|d| d.bg(rgba(0xffffff24)))
@@ -250,5 +268,5 @@ fn orig_capsule_btn(
     IconButton::new(element, enabled, move |d, frame| {
         d.child(frame.svg(icon).size(px(14.)).text_color(rgb(0xffffff)))
     })
-    .mouse_only()
+    .tip(Tip::text(group, label))
 }

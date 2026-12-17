@@ -1,22 +1,41 @@
 use gpui::{
-    AnyElement, AnyView, App, MouseButton, Pixels, SharedString, Window, div, prelude::*, px,
-    relative, rgb, svg,
+    AnyElement, App, MouseButton, Pixels, SharedString, Window, div, prelude::*, px, relative, rgb,
+    svg,
 };
 
 use super::icon_motion::IconButton;
 use super::theme;
+use super::tooltip::{Group, Tip, Tooltip};
 use crate::doc::OcrMeta;
 use crate::export::CopyKind;
 use crate::i18n::t;
 
-// The pinned GPUI exposes no disabled setter for Div accessibility properties.
-// Keep its layout and input handling, adding the native disabled state only.
-pub(super) struct ButtonElement {
+// Reuse the Div's hitbox for tips and expose disabled state through AccessKit.
+pub(super) struct Control {
     pub(super) element: gpui::Stateful<gpui::Div>,
     pub(super) enabled: bool,
+    pub(super) tip: Option<Tip>,
 }
 
-impl gpui::Element for ButtonElement {
+impl Control {
+    pub(super) fn info(
+        element: gpui::Stateful<gpui::Div>,
+        group: Group,
+        label: String,
+    ) -> IconButton {
+        let label = SharedString::from(label);
+        IconButton::plain(
+            element
+                .role(gpui::Role::Label)
+                .aria_label(label.clone())
+                .focus_visible(theme::focus_ring),
+            true,
+        )
+        .tip(Tip::text(group, label))
+    }
+}
+
+impl gpui::Element for Control {
     type RequestLayoutState = <gpui::Stateful<gpui::Div> as gpui::Element>::RequestLayoutState;
     type PrepaintState = <gpui::Stateful<gpui::Div> as gpui::Element>::PrepaintState;
 
@@ -47,8 +66,16 @@ impl gpui::Element for ButtonElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.element
-            .prepaint(id, inspector_id, bounds, layout, window, cx)
+        let hit = self
+            .element
+            .prepaint(id, inspector_id, bounds, layout, window, cx);
+        if let Some(tip) = self.tip.take() {
+            let hit = hit
+                .clone()
+                .unwrap_or_else(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
+            tip.register(self.id().unwrap(), hit, window, cx);
+        }
+        hit
     }
 
     fn paint(
@@ -74,62 +101,6 @@ impl gpui::Element for ButtonElement {
         if !self.enabled {
             node.set_disabled();
         }
-    }
-}
-
-/// Hover card for icon chrome. GPUI already owns delay / placement /
-/// dismissal via `.tooltip()`; this is only the view it asks for.
-/// Adapted from Waku's tooltip surface.
-pub struct Tooltip {
-    label: SharedString,
-    preview: Option<SharedString>,
-}
-
-impl Tooltip {
-    pub fn new(label: impl Into<SharedString>) -> Self {
-        Self {
-            label: label.into(),
-            preview: None,
-        }
-    }
-
-    pub fn build(self, _window: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|_| self).into()
-    }
-
-    pub fn text(
-        label: impl Into<SharedString>,
-    ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-        let label = label.into();
-        move |window, cx| Tooltip::new(label.clone()).build(window, cx)
-    }
-}
-
-impl Render for Tooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().pt(px(4.)).pl(px(2.)).child(
-            div()
-                .px(px(7.))
-                .py(px(4.))
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(theme::BORDER))
-                .bg(rgb(theme::BG_RAISED))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(self.label.clone())
-                .when_some(self.preview.clone(), |d, preview| {
-                    d.flex().flex_col().text_color(rgb(theme::TEXT)).child(
-                        div()
-                            .max_w(px(320.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis_middle()
-                            .text_color(rgb(theme::MUTED))
-                            .child(preview),
-                    )
-                }),
-        )
     }
 }
 
@@ -233,6 +204,7 @@ pub struct IconBtnSize {
     pub hit: Pixels,
     pub glyph: Pixels,
     pub kbd: Option<char>,
+    pub group: Group,
 }
 
 pub fn icon_btn(
@@ -253,6 +225,11 @@ pub fn icon_btn(
             hit: px(32.),
             glyph: px(18.),
             kbd: None,
+            group: if matches!(kind, IconKind::Delete | IconKind::Settings) {
+                Group::Actions
+            } else {
+                Group::Toolbar
+            },
         },
         on_click,
     )
@@ -293,8 +270,7 @@ pub fn icon_btn_sized(
         .when(enabled, |d| {
             d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| on_click(window, cx))
-        })
-        .tooltip(Tooltip::text(hint));
+        });
     IconButton::new(element, enabled, move |d, frame| {
         d.child(
             frame
@@ -316,6 +292,7 @@ pub fn icon_btn_sized(
             )
         })
     })
+    .tip(Tip::text(size.group, hint))
 }
 
 pub fn icon_btn_kbd(
@@ -337,6 +314,7 @@ pub fn icon_btn_kbd(
             hit: px(32.),
             glyph: px(16.),
             kbd: Some(digit),
+            group: Group::Draw,
         },
         on_click,
     )
@@ -452,7 +430,7 @@ pub fn ghost_btn(
     label: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> ButtonElement {
+) -> Control {
     let id = id.into();
     let label = label.into();
     let element = div()
@@ -478,7 +456,11 @@ pub fn ghost_btn(
             d.on_click(move |_, window, cx| on_click(window, cx))
         })
         .child(label);
-    ButtonElement { element, enabled }
+    Control {
+        element,
+        enabled,
+        tip: None,
+    }
 }
 
 pub fn kbd_chip(label: impl Into<SharedString>) -> impl IntoElement {
@@ -732,92 +714,92 @@ pub fn copy_chip(
         _ => 0.,
     };
     let hint = hint.into();
-    div().flex_1().min_w(px(min_width)).h(px(32.)).child(
-        div()
-            .id(id)
-            .role(gpui::Role::Button)
-            .aria_label(action.clone())
-            .when(copied, |d| d.aria_description(t("detail.copied")))
-            .size_full()
-            .px(px(if compact { 3. } else { 8. }))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(if compact { 3. } else { 4. }))
-            .whitespace_nowrap()
-            .border_1()
-            .border_color(rgb(if copied {
-                theme::ACCENT_BORDER
-            } else {
-                theme::BORDER
+    let tip = if enabled && !copied {
+        let preview = hint.clone();
+        let action = action.clone();
+        Tip::new(Group::Copy, move |cx| {
+            Some(cx.new(|_| Tooltip {
+                label: action.clone(),
+                preview: Some(preview.clone()),
             }))
-            .when(copied, |d| {
-                d.bg(theme::accent_soft()).text_color(rgb(theme::ACCENT))
-            })
-            .when(!copied, |d| {
-                d.bg(rgb(theme::BG_RAISED)).text_color(rgb(theme::TEXT))
-            })
-            .when(enabled, |d| {
-                d.cursor_pointer()
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(theme::focus_ring)
-            })
-            .when(!enabled, |d| d.opacity(0.38))
-            .when(enabled && !copied, |d| {
-                d.hover(|d| d.bg(rgb(theme::BG_SUNKEN)))
-            })
-            .when(enabled, |d| {
-                d.on_click(move |_, window, cx| on_copy(window, cx))
-            })
-            .tooltip(move |window, cx| {
-                let tooltip = if enabled && !copied {
-                    Tooltip {
-                        label: action.clone(),
-                        preview: Some(hint.clone()),
-                    }
-                } else {
-                    Tooltip::new(hint.clone())
-                };
-                tooltip.build(window, cx)
-            })
-            .child(
-                div()
-                    .relative()
-                    .h(px(16.))
-                    .px(px(if compact { 3. } else { 4. }))
-                    .rounded_sm()
-                    .when(!copied, |d| d.bg(rgb(theme::BG_SUNKEN)))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme::MUTED))
-                            .when(copied, |d| d.opacity(0.))
-                            .child(kind.symbol()),
+        })
+    } else {
+        Tip::text(Group::Copy, hint.clone())
+    };
+    let element = div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(action)
+        .aria_description(hint)
+        .size_full()
+        .px(px(if compact { 3. } else { 8. }))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(if compact { 3. } else { 4. }))
+        .whitespace_nowrap()
+        .border_1()
+        .border_color(rgb(if copied {
+            theme::ACCENT_BORDER
+        } else {
+            theme::BORDER
+        }))
+        .when(copied, |d| {
+            d.bg(theme::accent_soft()).text_color(rgb(theme::ACCENT))
+        })
+        .when(!copied, |d| {
+            d.bg(rgb(theme::BG_RAISED)).text_color(rgb(theme::TEXT))
+        })
+        .focus_visible(theme::focus_ring)
+        .when(enabled, |d| d.cursor_pointer())
+        .when(!enabled, |d| d.opacity(0.38))
+        .when(enabled && !copied, |d| {
+            d.hover(|d| d.bg(rgb(theme::BG_SUNKEN)))
+        })
+        .when(enabled, |d| {
+            d.on_click(move |_, window, cx| on_copy(window, cx))
+        })
+        .child(
+            div()
+                .relative()
+                .h(px(16.))
+                .px(px(if compact { 3. } else { 4. }))
+                .rounded_sm()
+                .when(!copied, |d| d.bg(rgb(theme::BG_SUNKEN)))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme::MUTED))
+                        .when(copied, |d| d.opacity(0.))
+                        .child(kind.symbol()),
+                )
+                .when(copied, |d| {
+                    d.child(
+                        svg()
+                            .absolute()
+                            .path(IconKind::Check.asset_path())
+                            .size(px(13.))
+                            .text_color(rgb(theme::ACCENT)),
                     )
-                    .when(copied, |d| {
-                        d.child(
-                            svg()
-                                .absolute()
-                                .path(IconKind::Check.asset_path())
-                                .size(px(13.))
-                                .text_color(rgb(theme::ACCENT)),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(label),
-            ),
-    )
+                }),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(label),
+        );
+    div()
+        .flex_1()
+        .min_w(px(min_width))
+        .h(px(32.))
+        .child(IconButton::plain(element, enabled).tip(tip))
 }
 
 pub fn ocr_bar_label(meta: OcrMeta) -> String {
