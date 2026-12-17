@@ -5,6 +5,7 @@ use gpui::{
 use uuid::Uuid;
 
 use super::main_window::MainWindow;
+use super::motion;
 use super::orig_view::{
     OrigStripFrame, clamp_strip_h, max_strip_h, source_done_disc, source_hud_bar, source_hud_disc,
     source_hud_sep,
@@ -34,7 +35,7 @@ impl MainWindow {
         capturing: bool,
         copy_pane_w: f32,
         workspace_h: f32,
-        window: &gpui::Window,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         if self.orig_strip.bind_doc(self.state.read(cx).selected())
@@ -101,6 +102,15 @@ impl MainWindow {
         let doc_id = snap.id;
         self.preview.reset_for(doc_id);
         let source_open = self.source_panel.open;
+        let reveal = window.with_id(doc_id, |window| {
+            motion::value(
+                "source-reveal",
+                f32::from(source_open),
+                if source_open { motion::LAYOUT } else { 160. },
+                window,
+                cx,
+            )
+        });
         let updating = self.state.read(cx).selected_doc().is_some_and(|doc| {
             doc.source_error.is_none()
                 && doc.source_updated_at.is_some()
@@ -116,9 +126,19 @@ impl MainWindow {
                     .as_ref()
                     .is_some_and(|text| !text.trim().is_empty())
         });
-        let side_w = source_panel_width(copy_pane_w, source_open, self.source_panel.split);
-        let stacked = source_open && side_w.is_none();
-        let preview_w = preview_column(copy_pane_w, side_w, snap.reading_cap);
+        let showing = source_open || reveal > 0.;
+        // Keep the outgoing editor's layout while the sidebar reclaims its width.
+        if source_open || !showing {
+            self.source_panel.side_width =
+                source_panel_width(copy_pane_w, source_open, self.source_panel.split);
+        }
+        let side_w = self.source_panel.side_width;
+        let stacked = showing && side_w.is_none();
+        let preview_w = preview_column(
+            copy_pane_w,
+            side_w.filter(|_| source_open),
+            snap.reading_cap,
+        );
         let preview = self.preview_element(doc_id, &snap.status, preview_w, cx);
         let copied = self.copied.filter(|(id, _)| *id == doc_id);
         let image_missing = snap.image_missing;
@@ -276,13 +296,38 @@ impl MainWindow {
                     .min_h_0()
                     .min_w_0()
                     .px_4()
-                    .when(stacked, |d| d.flex_col().py_2().gap_2())
-                    .when(!stacked, |d| d.py_3())
-                    .when(source_open, |d| {
-                        d.child(self.render_source_panel(edited, side_w, copy.wrapped, window, cx))
+                    .when(stacked, |d| {
+                        d.flex_col().py(px(12. - 4. * reveal)).gap(px(8. * reveal))
                     })
-                    .when(side_w.is_some(), |d| {
-                        d.child(self.render_source_split(copy_pane_w, cx))
+                    .when(!stacked, |d| d.py_3())
+                    .when(showing, |d| {
+                        let pane = div()
+                            .flex()
+                            .relative()
+                            .overflow_hidden()
+                            .when_some(side_w, |d, w| {
+                                d.flex_none().w(px((w + SOURCE_SPLITTER_W) * reveal))
+                            })
+                            .when(stacked, |d| {
+                                d.flex_1()
+                                    .flex_grow(reveal)
+                                    .min_h(px(if copy.wrapped { 70. } else { 102. }) * reveal)
+                            })
+                            .opacity(reveal)
+                            .child(self.render_source_panel(
+                                edited,
+                                side_w,
+                                copy.wrapped,
+                                window,
+                                cx,
+                            ))
+                            .when(side_w.is_some(), |d| {
+                                d.child(self.render_source_split(copy_pane_w, cx))
+                            })
+                            .when(!source_open, |d| {
+                                d.child(div().absolute().inset_0().occlude())
+                            });
+                        d.child(pane)
                     })
                     .child(preview_pane)
             })

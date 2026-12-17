@@ -1,8 +1,11 @@
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, Window, div, prelude::*, px, rgb};
 
+use super::motion;
 use super::scroll::{Bar, ScrollArea};
 use super::theme;
-use super::widgets::{pill_tab, segmented, setting_row, switch};
+use super::widgets::{
+    IconKind, Segment, ghost_btn, pill_tab, segmented, setting_row, sliding_row, switch,
+};
 use crate::i18n::{self, UiLang, t};
 use crate::keymap::ShortcutId;
 use crate::prefs::Prefs;
@@ -223,8 +226,11 @@ impl SettingsPane {
             }
         };
 
-        let mut tabs_row = div()
-            .flex()
+        let index = TABS.iter().position(|t| t.2 == tab).unwrap();
+        let offset = (index as f32
+            - motion::value("settings-page", index as f32, motion::STANDARD, window, cx))
+        .clamp(-1., 1.);
+        let mut tabs_row = sliding_row("settings-tabs".into(), index, true)
             .gap_1()
             .p_1()
             .rounded_full()
@@ -320,6 +326,9 @@ impl SettingsPane {
                                 div()
                                     .w_full()
                                     .max_w(px(600.))
+                                    .relative()
+                                    .left(px(offset * 6.))
+                                    .opacity(1. - offset.abs() * 0.35)
                                     .flex()
                                     .flex_col()
                                     .gap_4()
@@ -364,6 +373,7 @@ impl SettingsPane {
                                                 entity.clone(),
                                                 state.clone(),
                                                 self.models_expanded,
+                                                window,
                                                 cx,
                                             ),
                                             snip_count,
@@ -377,8 +387,35 @@ impl SettingsPane {
     }
 }
 
-fn picker(width: f32, items: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
+fn picker<const N: usize>(width: f32, items: [Segment; N]) -> impl IntoElement {
     div().w(px(width)).flex_shrink_0().child(segmented(items))
+}
+
+fn disclosure_button(
+    id: &'static str,
+    label: String,
+    progress: f32,
+    color: u32,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let mut button = ghost_btn(id, label, true, on_click);
+    button.element = button
+        .element
+        .relative()
+        .pl(px(23.))
+        .text_color(rgb(color))
+        .child(
+            gpui::svg()
+                .absolute()
+                .left(px(6.))
+                .size(px(12.))
+                .path(IconKind::Expand.asset_path())
+                .text_color(rgb(color))
+                .with_transformation(gpui::Transformation::rotate(gpui::Radians(
+                    progress * std::f32::consts::FRAC_PI_2,
+                ))),
+        );
+    button
 }
 
 fn bool_row(

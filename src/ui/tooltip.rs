@@ -237,6 +237,7 @@ impl Tooltips {
         };
         let start = match &self.visible {
             Some(v) if v.closing.is_none() => v.start,
+            Some(v) if v.key == key => now - FADE_IN.mul_f32(v.opacity(now)),
             _ if self.warm(&key, now) => now - FADE_IN,
             _ => now,
         };
@@ -400,9 +401,18 @@ impl Tooltips {
         } else {
             anchor.bottom() + gap
         };
+        let offset = if super::scroll::reduced_motion(cx) {
+            px(0.)
+        } else {
+            px(3. * (1. - alpha).powi(2))
+        };
         if group == Group::History && anchor.right() + gap + size.width < viewport.width {
-            x = anchor.right() + gap;
+            x = anchor.right() + gap - offset;
             y = anchor.center().y - size.height / 2.;
+        } else if y < anchor.top() {
+            y += offset;
+        } else {
+            y -= offset;
         }
         let x = x.min(viewport.width - size.width - px(4.)).max(px(4.));
         let y = y.min(viewport.height - size.height - px(4.)).max(px(4.));

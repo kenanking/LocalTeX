@@ -352,6 +352,7 @@ pub(crate) fn render_intake_overlay(
     counts: IntakeCounts,
     batch: Option<&IntakePresentation>,
     slots: &[IntakeSlot],
+    reduced: bool,
 ) -> impl IntoElement + use<> {
     let reject = counts.images == 0;
     let fading = batch.is_some_and(|batch| batch.phase == IntakePhase::Fading);
@@ -395,7 +396,11 @@ pub(crate) fn render_intake_overlay(
                 .relative()
                 .w(px(REEL_W))
                 .h(px(REEL_H))
-                .children(slots.iter().map(|slot| render_slot(slot, center_offset)))
+                .children(
+                    slots
+                        .iter()
+                        .map(|slot| render_slot(slot, center_offset, reduced)),
+                )
                 .when(batch.backlog_count() > 0, |d| {
                     d.child(render_more(batch.backlog_count()))
                 })
@@ -405,7 +410,8 @@ pub(crate) fn render_intake_overlay(
                         .filter_map(|slot| render_slot_check(slot, center_offset)),
                 )
         });
-    let complete_view = complete.then(|| render_complete(batch.expect("complete batch exists")));
+    let complete_view =
+        complete.then(|| render_complete(batch.expect("complete batch exists"), reduced));
     let animation_key = batch.map_or_else(
         || SharedString::from("intake-platen-hover"),
         |batch| {
@@ -450,21 +456,6 @@ pub(crate) fn render_intake_overlay(
                 .children(progress)
                 .children(reel)
                 .children(complete_view),
-        )
-        .with_animation(
-            animation_key,
-            Animation::new(if fading {
-                INTAKE_PLATEN_OUT
-            } else if complete {
-                INTAKE_COMPLETE_EFFECT
-            } else {
-                Duration::from_millis(180)
-            })
-            .with_easing(ease_out_quint()),
-            move |this, delta| {
-                let opacity = if fading { 1.0 - delta } else { delta.min(1.0) };
-                this.opacity(opacity)
-            },
         );
 
     div()
@@ -477,6 +468,27 @@ pub(crate) fn render_intake_overlay(
         .justify_center()
         .bg(theme::intake_scrim())
         .child(platen)
+        .with_animation(
+            animation_key,
+            Animation::new(if fading {
+                INTAKE_PLATEN_OUT
+            } else if complete {
+                INTAKE_COMPLETE_EFFECT
+            } else {
+                Duration::from_millis(180)
+            })
+            .with_easing(ease_out_quint()),
+            move |this, delta| {
+                let opacity = if fading {
+                    1.0 - delta
+                } else if complete {
+                    1.
+                } else {
+                    delta
+                };
+                this.opacity(opacity)
+            },
+        )
 }
 
 fn render_progress(batch: &IntakePresentation) -> AnyElement {
@@ -518,7 +530,7 @@ fn reel_center_offset(slots: &[IntakeSlot], backlog: usize) -> f32 {
     -(first + last) * 0.5
 }
 
-fn render_slot(slot: &IntakeSlot, center_offset: f32) -> AnyElement {
+fn render_slot(slot: &IntakeSlot, center_offset: f32, reduced: bool) -> AnyElement {
     let pose = intake_pose(slot.slot);
     let waiting = slot.work == IntakeWork::Waiting;
     let working = slot.work == IntakeWork::Working;
@@ -528,7 +540,7 @@ fn render_slot(slot: &IntakeSlot, center_offset: f32) -> AnyElement {
     let thumb = slot.thumb.clone();
     let left = REEL_W * 0.5 + pose.dx + center_offset - CARD_SIZE * 0.5;
     let top = REEL_H * 0.5 + pose.dy - CARD_SIZE * 0.5;
-    let pane = render_thumb_pane(slot, thumb, working);
+    let pane = render_thumb_pane(slot, thumb, working && !reduced);
     let inner = if feedback {
         div()
             .size_full()
@@ -542,7 +554,8 @@ fn render_slot(slot: &IntakeSlot, center_offset: f32) -> AnyElement {
                     } else {
                         delta
                     };
-                    this.p(px(exit * 4.)).opacity(1.0 - exit)
+                    this.when(!reduced, |d| d.p(px(exit * 4.)))
+                        .opacity(1.0 - exit)
                 },
             )
             .into_any_element()
@@ -702,7 +715,7 @@ fn render_more(count: usize) -> AnyElement {
         .into_any_element()
 }
 
-fn render_complete(batch: &IntakePresentation) -> AnyElement {
+fn render_complete(batch: &IntakePresentation, reduced: bool) -> AnyElement {
     const W: f32 = 190.0;
     const H: f32 = 118.0;
     const CX: f32 = W * 0.5;
@@ -723,15 +736,14 @@ fn render_complete(batch: &IntakePresentation) -> AnyElement {
             .child("!")
             .into_any_element();
     }
-    let mut effect = div()
-        .mt_3()
-        .relative()
-        .w(px(W))
-        .h(px(H))
-        .child(complete_ring(generation, 0, CX, CY))
-        .child(complete_ring(generation, 1, CX, CY));
-    for index in 0..8 {
-        effect = effect.child(complete_spark(generation, index, CX, CY));
+    let mut effect = div().mt_3().relative().w(px(W)).h(px(H));
+    if !reduced {
+        effect = effect
+            .child(complete_ring(generation, 0, CX, CY))
+            .child(complete_ring(generation, 1, CX, CY));
+        for index in 0..8 {
+            effect = effect.child(complete_spark(generation, index, CX, CY));
+        }
     }
     effect
         .child(

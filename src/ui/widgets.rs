@@ -1,9 +1,12 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
-    AnyElement, App, MouseButton, Pixels, SharedString, Window, div, prelude::*, px, relative, rgb,
-    svg,
+    AnyElement, App, Bounds, MouseButton, Pixels, SharedString, Window, canvas, div, fill,
+    prelude::*, px, relative, rgb, svg,
 };
 
 use super::icon_motion::IconButton;
+use super::motion;
 use super::theme;
 use super::tooltip::{Group, Tip, Tooltip};
 use crate::doc::OcrMeta;
@@ -328,11 +331,11 @@ pub fn switch(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let id = id.into();
-    div()
+    let track = div()
         .id(id.clone())
         .role(gpui::Role::Switch)
         .aria_label(label.into())
-        .accessibility_id(id)
+        .accessibility_id(id.clone())
         .aria_toggled(if checked {
             gpui::Toggled::True
         } else {
@@ -348,18 +351,25 @@ pub fn switch(
         .flex()
         .flex_shrink_0()
         .cursor_pointer()
-        .when(checked, |d| d.bg(rgb(theme::ACCENT)).justify_end())
-        .when(!checked, |d| d.bg(rgb(theme::TRACK_OFF)).justify_start())
         .hover(|d| d.opacity(0.85))
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(
-            div()
-                .size(px(16.))
-                .rounded_full()
-                .bg(rgb(theme::BG_RAISED))
-                .border_1()
-                .border_color(rgb(theme::BORDER)),
-        )
+        .on_click(move |_, window, cx| on_click(window, cx));
+    motion::Toggle {
+        id,
+        on: checked,
+        draw: move |p: f32| {
+            track
+                .bg(rgb(theme::TRACK_OFF).blend(rgb(theme::ACCENT).alpha(p)))
+                .child(
+                    div()
+                        .ml(px(12. * p))
+                        .size(px(16.))
+                        .rounded_full()
+                        .bg(rgb(theme::BG_RAISED))
+                        .border_1()
+                        .border_color(rgb(theme::BORDER)),
+                )
+        },
+    }
 }
 
 pub fn btn(
@@ -478,8 +488,54 @@ pub fn kbd_chip(label: impl Into<SharedString>) -> impl IntoElement {
         .child(label.into())
 }
 
-pub fn segmented(items: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
-    let mut row = div()
+pub(super) struct Segment {
+    id: SharedString,
+    active: bool,
+    button: AnyElement,
+}
+
+pub(super) fn sliding_row(id: SharedString, active: usize, pill: bool) -> gpui::Div {
+    let rect = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let paint = rect.clone();
+    div()
+        .flex()
+        .relative()
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let bg = fill(paint.get(), rgb(theme::BG_RAISED));
+                    window.paint_quad(if pill {
+                        bg.corner_radii(px(13.))
+                            .border_widths(px(1.))
+                            .border_color(rgb(theme::BORDER))
+                    } else {
+                        bg.corner_radii(theme::RADIUS_TAG)
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .on_children_prepainted(move |children, window, cx| {
+            // Interpolate actual button bounds so resizing and variable-width tabs stay aligned.
+            let buttons = &children[1..];
+            let p = motion::value(id.clone(), active as f32, motion::STANDARD, window, cx);
+            let mut b = buttons[p.floor() as usize];
+            let next = buttons[p.ceil() as usize];
+            b.origin.x += (next.left() - b.left()) * p.fract();
+            b.size.width += (next.size.width - b.size.width) * p.fract();
+            rect.set(b);
+        })
+}
+
+pub(super) fn segmented<const N: usize>(items: [Segment; N]) -> impl IntoElement {
+    let active = items.iter().position(|item| item.active).unwrap();
+    let row = sliding_row(items[0].id.clone(), active, false)
+        .w_full()
+        .min_w_0()
+        .children(items.map(|item| item.button));
+    div()
         .flex()
         .w_full()
         .min_w_0()
@@ -487,11 +543,8 @@ pub fn segmented(items: impl IntoIterator<Item = AnyElement>) -> impl IntoElemen
         .bg(rgb(theme::BG_SUNKEN))
         .border_1()
         .border_color(rgb(theme::BORDER))
-        .continuous(theme::RADIUS_CONTROL);
-    for item in items {
-        row = row.child(item);
-    }
-    row
+        .continuous(theme::RADIUS_CONTROL)
+        .child(row)
 }
 
 pub fn missing_image_slot(width: Pixels, height: Pixels, radius: Pixels) -> gpui::Div {
@@ -515,14 +568,15 @@ pub fn seg_item(
     label: impl Into<SharedString>,
     active: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
+) -> Segment {
+    let id = id.into();
     let label = label.into();
-    div()
+    let button = div()
         .flex_1()
         .min_w_0()
         .child(
             div()
-                .id(id.into())
+                .id(id.clone())
                 .role(gpui::Role::RadioButton)
                 .aria_label(label.clone())
                 .aria_toggled(if active {
@@ -543,9 +597,7 @@ pub fn seg_item(
                 .justify_center()
                 .text_xs()
                 .cursor_pointer()
-                .when(active, |d| {
-                    d.bg(rgb(theme::BG_RAISED)).text_color(rgb(theme::TEXT))
-                })
+                .when(active, |d| d.text_color(rgb(theme::TEXT)))
                 .when(!active, |d| {
                     d.text_color(rgb(theme::MUTED))
                         .hover(|d| d.text_color(rgb(theme::TEXT)))
@@ -555,7 +607,8 @@ pub fn seg_item(
                 .on_click(move |_, window, cx| on_click(window, cx))
                 .child(label),
         )
-        .into_any()
+        .into_any();
+    Segment { id, active, button }
 }
 
 pub fn status_dot(kind: theme::StatusKind) -> impl IntoElement {
@@ -589,6 +642,8 @@ pub fn pill_tab(
         .aria_selected(active)
         .track_focus(focus)
         .tab_stop(active)
+        .border_1()
+        .border_color(gpui::rgba(0))
         .focus_visible(theme::focus_ring)
         .h(px(26.))
         .px_3()
@@ -599,10 +654,7 @@ pub fn pill_tab(
         .text_xs()
         .cursor_pointer()
         .when(active, |d| {
-            d.bg(rgb(theme::BG_RAISED))
-                .border_1()
-                .border_color(rgb(theme::BORDER))
-                .text_color(rgb(theme::TEXT))
+            d.text_color(rgb(theme::TEXT))
                 .font_weight(gpui::FontWeight::MEDIUM)
         })
         .when(!active, |d| {
@@ -725,7 +777,7 @@ pub fn copy_chip(
         Tip::text(Group::Copy, hint.clone())
     };
     let element = div()
-        .id(id)
+        .id(id.clone())
         .role(gpui::Role::Button)
         .aria_label(action)
         .aria_description(hint)
@@ -737,67 +789,67 @@ pub fn copy_chip(
         .gap_1()
         .whitespace_nowrap()
         .border_1()
-        .border_color(rgb(if copied {
-            theme::ACCENT_BORDER
-        } else {
-            theme::BORDER
-        }))
-        .when(copied, |d| {
-            d.bg(theme::accent_soft()).text_color(rgb(theme::ACCENT))
-        })
-        .when(!copied, |d| {
-            d.bg(rgb(theme::BG_RAISED)).text_color(rgb(theme::TEXT))
-        })
-        .focus_visible(theme::focus_ring)
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.38))
-        .continuous_hover(
-            theme::RADIUS_CONTROL,
-            (enabled && !copied).then(|| rgb(theme::BG_SUNKEN)),
-        )
         .when(enabled, |d| {
             d.on_click(move |_, window, cx| on_copy(window, cx))
-        })
-        .child(
-            div()
-                .relative()
-                .h(px(16.))
-                .px_1()
-                .when(!copied, |d| d.bg(rgb(theme::BG_SUNKEN)))
-                .continuous(theme::RADIUS_TAG)
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
+        });
+    motion::Toggle {
+        id,
+        on: copied,
+        draw: move |p: f32| {
+            let element = element
+                .border_color(rgb(theme::BORDER).blend(rgb(theme::ACCENT_BORDER).alpha(p)))
+                .bg(rgb(theme::BG_RAISED).blend(theme::accent_soft().alpha(p)))
+                .text_color(rgb(theme::TEXT).blend(rgb(theme::ACCENT).alpha(p)))
+                .focus_visible(theme::focus_ring)
+                .continuous_hover(
+                    theme::RADIUS_CONTROL,
+                    (enabled && !copied).then(|| rgb(theme::BG_SUNKEN)),
+                )
                 .child(
                     div()
-                        .text_size(px(10.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme::MUTED))
-                        .when(copied, |d| d.opacity(0.))
-                        .child(kind.symbol()),
+                        .relative()
+                        .h(px(16.))
+                        .px_1()
+                        .bg(rgb(theme::BG_SUNKEN).alpha(1. - p))
+                        .continuous(theme::RADIUS_TAG)
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme::MUTED))
+                                .opacity(1. - p)
+                                .child(kind.symbol()),
+                        )
+                        .when(p > 0., |d| {
+                            d.child(
+                                svg()
+                                    .absolute()
+                                    .path(IconKind::Check.asset_path())
+                                    .size(px(10. + 3. * p + 5. * p * (1. - p)))
+                                    .opacity(p)
+                                    .text_color(rgb(theme::ACCENT)),
+                            )
+                        }),
                 )
-                .when(copied, |d| {
-                    d.child(
-                        svg()
-                            .absolute()
-                            .path(IconKind::Check.asset_path())
-                            .size(px(13.))
-                            .text_color(rgb(theme::ACCENT)),
-                    )
-                }),
-        )
-        .child(
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(label),
+                );
             div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(label),
-        );
-    div()
-        .flex_1()
-        .min_w(px(min_width))
-        .h(px(32.))
-        .child(IconButton::plain(element, enabled).tip(tip))
+                .flex_1()
+                .min_w(px(min_width))
+                .h(px(32.))
+                .child(IconButton::plain(element, enabled).tip(tip))
+        },
+    }
 }
 
 pub fn ocr_bar_label(meta: OcrMeta) -> String {

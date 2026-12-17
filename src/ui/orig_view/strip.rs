@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
     Context, Corners, CursorStyle, MouseButton, MouseDownEvent, ObjectFit, RenderImage, canvas,
@@ -7,6 +7,7 @@ use gpui::{
 use uuid::Uuid;
 
 use super::super::main_window::MainWindow;
+use super::super::motion;
 use super::super::theme;
 use super::super::widgets::{IconKind, missing_image_slot};
 use super::super::window_drag::WindowDrag;
@@ -21,6 +22,7 @@ pub const STRIP_MIN_PREVIEW: f32 = 168.0;
 
 pub struct OrigStrip {
     doc: Option<Uuid>,
+    pub(super) fitted: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     pub split_hover: bool,
 }
 
@@ -28,6 +30,7 @@ impl OrigStrip {
     pub fn new() -> Self {
         Self {
             doc: None,
+            fitted: Rc::default(),
             split_hover: false,
         }
     }
@@ -56,7 +59,7 @@ impl MainWindow {
     pub(crate) fn render_orig_strip(
         &self,
         frame: OrigStripFrame,
-        window: &gpui::Window,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let OrigStripFrame {
@@ -94,6 +97,14 @@ impl MainWindow {
                 window.last_input_was_keyboard() && self.strip_focus.contains_focused(window, cx);
             let show_actions =
                 keyboard_focus || (self.orig.strip_hover && !window.last_input_was_touch());
+            let actions = motion::value(
+                "strip-tools",
+                f32::from(show_actions),
+                if show_actions { motion::QUICK } else { 100. },
+                window,
+                cx,
+            );
+            let image_bounds = self.orig_strip.fitted.clone();
             div()
                 .id("orig-thumb")
                 .size_full()
@@ -112,6 +123,7 @@ impl MainWindow {
                             move |bounds, _, window, _| {
                                 let fitted =
                                     ObjectFit::Contain.get_bounds(bounds, img_data.size(0));
+                                image_bounds.set(fitted);
                                 window
                                     .paint_image(
                                         fitted,
@@ -155,10 +167,13 @@ impl MainWindow {
                             .justify_end()
                             .pt(px(8.))
                             .pr(px(8.))
-                            .when(show_actions, |d| {
+                            .when(show_actions || actions > 0., |d| {
                                 d.child(
                                     div()
                                         .id("strip-actions")
+                                        .relative()
+                                        .top(px(-3. * (1. - actions)))
+                                        .opacity(actions)
                                         .h(px(28.))
                                         .flex()
                                         .items_center()

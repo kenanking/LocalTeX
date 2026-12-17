@@ -7,9 +7,7 @@ use super::super::icon_motion::IconButton;
 use super::super::theme;
 use super::super::tooltip::{Group, Tip, Tooltip};
 use super::super::transfers::{bar, link, mb, model_button, model_name, phase_label, problem_hint};
-use super::super::widgets::{
-    Control, IconKind, ghost_btn, section_label, settings_card, settings_group,
-};
+use super::super::widgets::{Control, IconKind, section_label, settings_card, settings_group};
 use super::SettingsPane;
 use crate::download::Phase;
 use crate::i18n::t;
@@ -131,6 +129,7 @@ pub(super) fn model_group(
     settings: Entity<SettingsPane>,
     state: Entity<AppState>,
     expanded: bool,
+    window: &mut Window,
     cx: &gpui::App,
 ) -> AnyElement {
     let models = &state.read(cx).models;
@@ -271,6 +270,37 @@ pub(super) fn model_group(
                 .into_any_element()
         })
         .collect();
+    let (progress, details) =
+        super::motion::disclosure("model-disclosure", expanded, window, cx, || {
+            let manifest = t(match info.manifest() {
+                ModelManifestState::Loaded => "model.manifest_loaded",
+                ModelManifestState::Missing => "model.manifest_missing",
+                ModelManifestState::Invalid => "model.manifest_invalid",
+            });
+            let mut details = div()
+                .flex()
+                .flex_col()
+                .px_1()
+                .gap_2()
+                .min_w_0()
+                .child(model_pack_list(info));
+            for pack in Pack::ALL {
+                if pack == Pack::Ink && info.root(pack) == info.root(Pack::Screen) {
+                    continue;
+                }
+                let path = info.root(pack).display().to_string();
+                details = details.child(
+                    div()
+                        .id(SharedString::from(format!("path-{}", pack.name())))
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .text_ellipsis()
+                        .child(path.clone())
+                        .map(|d| Control::info(d, Group::Path, format!("{manifest} · {path}"))),
+                );
+            }
+            details
+        });
     div()
         .flex()
         .flex_col()
@@ -315,14 +345,11 @@ pub(super) fn model_group(
                 }))
                 .child(hint),
         )
-        .child(div().flex().child(ghost_btn(
+        .child(div().flex().child(super::disclosure_button(
             "model-details",
-            format!(
-                "{}  {}",
-                if expanded { "▾" } else { "▸" },
-                t("model.details")
-            ),
-            true,
+            t("model.details"),
+            progress,
+            theme::MUTED,
             move |_, cx| {
                 settings.update(cx, |s, cx| {
                     s.models_expanded = !s.models_expanded;
@@ -330,36 +357,7 @@ pub(super) fn model_group(
                 });
             },
         )))
-        .when(expanded, |d| {
-            let manifest = t(match info.manifest() {
-                ModelManifestState::Loaded => "model.manifest_loaded",
-                ModelManifestState::Missing => "model.manifest_missing",
-                ModelManifestState::Invalid => "model.manifest_invalid",
-            });
-            let mut details = div()
-                .flex()
-                .flex_col()
-                .px_1()
-                .gap_2()
-                .min_w_0()
-                .child(model_pack_list(info));
-            for pack in Pack::ALL {
-                if pack == Pack::Ink && info.root(pack) == info.root(Pack::Screen) {
-                    continue;
-                }
-                let path = info.root(pack).display().to_string();
-                details = details.child(
-                    div()
-                        .id(SharedString::from(format!("path-{}", pack.name())))
-                        .text_xs()
-                        .text_color(rgb(theme::MUTED))
-                        .text_ellipsis()
-                        .child(path.clone())
-                        .map(|d| Control::info(d, Group::Path, format!("{manifest} · {path}"))),
-                );
-            }
-            d.child(details)
-        })
+        .children(details)
         .into_any_element()
 }
 
@@ -590,6 +588,7 @@ pub(crate) fn wipe_confirmation(
     settings: Entity<SettingsPane>,
     snip_count: usize,
     cancel_focus: FocusHandle,
+    progress: f32,
     window: &Window,
 ) -> AnyElement {
     let title = if snip_count == 1 {
@@ -609,6 +608,7 @@ pub(crate) fn wipe_confirmation(
 
     div()
         .id("wipe-confirmation-scrim")
+        .opacity((progress * 1.6).min(1.))
         .absolute()
         .inset_0()
         .p_4()
@@ -622,6 +622,8 @@ pub(crate) fn wipe_confirmation(
         .child(
             div()
                 .id("wipe-confirmation-dialog")
+                .relative()
+                .top(px(6. * (1. - progress)))
                 .w(px(360.))
                 .max_w_full()
                 .overflow_hidden()

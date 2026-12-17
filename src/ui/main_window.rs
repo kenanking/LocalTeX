@@ -17,6 +17,7 @@ use super::intake::{
     IntakePresentation, intake_feedback_duration, render_intake_overlay, slots_from_batch,
 };
 use super::media::WindowMedia;
+use super::motion;
 use super::orig_view::{OrigStrip, OrigView};
 use super::scroll::{ScrollArea, refresh_preferences};
 use super::search_field::SearchField;
@@ -142,10 +143,8 @@ impl MainWindow {
                 this.settings.update(cx, |settings, _| settings.hide());
             }
             this.sync_intake(cx);
-            if this.intake.is_none() {
-                this.ensure_selected_full(cx);
-                this.schedule_derived(cx);
-            }
+            this.ensure_selected_full(cx);
+            this.schedule_derived(cx);
             this.schedule_media_gc(cx);
             if this.orig.open && this.state.read(cx).selected().is_none() {
                 this.orig.close();
@@ -412,6 +411,7 @@ impl MainWindow {
     }
 
     fn schedule_intake_complete(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.resume_deferred_media(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(INTAKE_COMPLETE_HOLD).await;
             let _ = this.update(cx, |this, cx| {
@@ -795,7 +795,7 @@ impl gpui::Render for MainWindow {
             )
         };
         let fold = self.sidebar_fold(cx);
-        let history = self.render_history(n_docs, fold, cx);
+        let history = self.render_history(n_docs, fold, window, cx);
         let viewport = window.viewport_size();
         let copy_pane_w = {
             let sidebar = fold.width(has_docs, self.state.read(cx).prefs.sidebar_width);
@@ -823,7 +823,13 @@ impl gpui::Render for MainWindow {
         };
         let workspace_h = workspace_height(viewport.height.into(), reminder.is_some());
         let detail = self.render_detail(capturing, copy_pane_w, workspace_h, window, cx);
-        let orig_open = self.orig.open;
+        let gallery = motion::value(
+            "gallery",
+            f32::from(self.orig.open),
+            if self.orig.open { motion::LAYOUT } else { 150. },
+            window,
+            cx,
+        );
         let view = self.view.clone();
         let (has_selected, can_open_docx) = {
             let state = self.state.read(cx);
@@ -843,10 +849,12 @@ impl gpui::Render for MainWindow {
         } else {
             None
         };
+        let reduced = super::scroll::reduced_motion(cx);
         let intake = match (hover, self.intake.as_ref()) {
-            (Some(counts), _) => {
-                Some(render_intake_overlay(IntakeKind::Hover, counts, None, &[]).into_any_element())
-            }
+            (Some(counts), _) => Some(
+                render_intake_overlay(IntakeKind::Hover, counts, None, &[], reduced)
+                    .into_any_element(),
+            ),
             (None, Some(presentation)) => {
                 let slots = slots_from_batch(presentation, |id| self.intake_polaroid(id));
                 Some(
@@ -855,18 +863,28 @@ impl gpui::Render for MainWindow {
                         presentation.counts,
                         Some(presentation),
                         &slots,
+                        reduced,
                     )
                     .into_any_element(),
                 )
             }
             (None, None) => None,
         };
-        let wipe_confirmation = self.settings.read(cx).wipe_confirmation_open().then(|| {
+        let wipe_open = self.settings.read(cx).wipe_confirmation_open();
+        let progress = motion::value(
+            "wipe-dialog",
+            f32::from(wipe_open),
+            if wipe_open { 160. } else { 110. },
+            window,
+            cx,
+        );
+        let wipe_confirmation = wipe_open.then(|| {
             super::settings::wipe_confirmation(
                 self.state.clone(),
                 self.settings.clone(),
                 self.state.read(cx).snip_count(),
                 self.settings.read(cx).wipe_cancel_focus(),
+                progress,
                 window,
             )
         });
@@ -964,8 +982,8 @@ impl gpui::Render for MainWindow {
                         d.when(has_docs, |d| d.child(history))
                             .when(!has_docs, |d| d.track_focus(&self.snip_list_focus))
                             .child(detail)
-                            .when(orig_open, |d| {
-                                d.child(self.render_orig_overlay(window, workspace_h, cx))
+                            .when(self.orig.open || gallery > 0., |d| {
+                                d.child(self.render_orig_overlay(gallery, window, workspace_h, cx))
                             })
                     })
                     .when(matches!(view, View::Draw), |d| {
@@ -988,6 +1006,15 @@ impl gpui::Render for MainWindow {
             )
             .child(self.render_footer(status_kind, status_label, reminder, window, cx))
             .when_some(intake, |d, overlay| d.child(overlay))
+            .when(!wipe_open && progress > 0., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::overlay_scrim())
+                        .opacity(progress),
+                )
+            })
             .children(wipe_confirmation)
             .child(Tooltips::overlay(self.tips.clone()))
             .map(|content| super::chrome::client_frame(content, window))

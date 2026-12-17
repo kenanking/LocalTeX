@@ -27,10 +27,17 @@ impl SettingsPane {
         &self,
         state: Entity<AppState>,
         selected: UiLang,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.language_open;
+        let p = super::motion::value(
+            "language-menu",
+            f32::from(open),
+            if open { 160. } else { 100. },
+            window,
+            cx,
+        );
         let focused = self.language_focus.is_focused(window);
         let keyboard_state = state.clone();
         div()
@@ -132,15 +139,16 @@ impl SettingsPane {
                             ))),
                     ),
             )
-            .when(open, |d| {
+            .when(open || p > 0., |d| {
                 d.child(
                     deferred(
                         anchored()
-                            .offset(point(px(0.), px(4.)))
+                            .offset(point(px(0.), px(4. * p)))
                             .snap_to_window()
                             .child(
                                 div()
                                     .id("language-options")
+                                    .opacity((p * 1.6).min(1.))
                                     .role(gpui::Role::ListBox)
                                     .aria_label(t("settings.language"))
                                     .w(px(180.))
@@ -149,11 +157,14 @@ impl SettingsPane {
                                     .border_color(rgb(theme::BORDER))
                                     .bg(rgb(theme::BG_RAISED))
                                     .continuous(theme::RADIUS_CONTROL)
-                                    .occlude()
-                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                        this.language_open = false;
-                                        cx.notify();
-                                    }))
+                                    .when(open, |d| {
+                                        d.occlude().on_mouse_down_out(cx.listener(
+                                            |this, _, _, cx| {
+                                                this.language_open = false;
+                                                cx.notify();
+                                            },
+                                        ))
+                                    })
                                     .children(UiLang::ALL.into_iter().enumerate().map(
                                         |(index, lang)| {
                                             let state = state.clone();
@@ -173,20 +184,26 @@ impl SettingsPane {
                                                 })
                                                 .continuous_hover(
                                                     theme::RADIUS_TAG,
-                                                    Some(rgb(theme::BG_SUNKEN)),
+                                                    open.then(|| rgb(theme::BG_SUNKEN)),
                                                 )
-                                                .cursor_pointer()
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation()
+                                                .when(open, |d| {
+                                                    d.cursor_pointer()
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            |_, _, cx| cx.stop_propagation(),
+                                                        )
+                                                        .on_click(cx.listener(
+                                                            move |this, _, window, cx| {
+                                                                this.language_open = false;
+                                                                patch_ui_lang(&state, cx, lang);
+                                                                window.focus(
+                                                                    &this.language_focus,
+                                                                    cx,
+                                                                );
+                                                                cx.notify();
+                                                            },
+                                                        ))
                                                 })
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.language_open = false;
-                                                        patch_ui_lang(&state, cx, lang);
-                                                        window.focus(&this.language_focus, cx);
-                                                        cx.notify();
-                                                    },
-                                                ))
                                                 .child(lang.picker_label())
                                                 .when(lang == selected, |d| {
                                                     d.child(

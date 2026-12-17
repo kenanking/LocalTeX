@@ -21,10 +21,31 @@ use crate::ui::corners::ContinuousCorners;
 impl MainWindow {
     pub(crate) fn render_orig_overlay(
         &mut self,
+        progress: f32,
         window: &Window,
         workspace_h: f32,
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement + use<> {
+    ) -> gpui::AnyElement {
+        let scrim = theme::overlay_scrim();
+        let overlay = div()
+            .absolute()
+            .inset_0()
+            .bg(scrim.alpha(scrim.a * progress));
+        if !self.orig.open {
+            let full = self.state.read(cx).selected().and_then(|id| self.full(id));
+            return overlay
+                .when_some(full, |d, image| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bottom(px(FILM_H))
+                            .overflow_hidden()
+                            .child(self.gallery_image(image, progress)),
+                    )
+                })
+                .into_any_element();
+        }
         self.ensure_selected_full(cx);
         let (ids, selected, age, idx, copy_flashed, reveal_enabled) = {
             let state = self.state.read(cx);
@@ -76,16 +97,13 @@ impl MainWindow {
         };
         self.ensure_film_thumbs(&ids, idx, cx);
 
-        div()
+        overlay
             .id("orig-overlay")
-            .absolute()
-            .inset_0()
             .occlude()
             .track_focus(&self.orig_focus)
             .key_context("OrigView")
             .flex()
             .flex_col()
-            .bg(theme::overlay_scrim())
             .text_color(rgb(0xececef))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                 if !this.orig.has_pointer() {
@@ -104,9 +122,16 @@ impl MainWindow {
                     this.orig_pointer_up(window, cx);
                 }),
             )
-            .child(self.render_orig_stage(full, at_start, at_end, cx))
-            .child(self.render_orig_hud(&counter, pct, selected, copy_flashed, reveal_enabled, cx))
-            .child(self.render_orig_film(&thumbs, selected, cx))
+            .child(self.render_orig_stage(full, at_start, at_end, progress, cx))
+            .child(
+                self.render_orig_hud(&counter, pct, selected, copy_flashed, reveal_enabled, cx)
+                    .opacity(progress * progress),
+            )
+            .child(
+                self.render_orig_film(&thumbs, selected, cx)
+                    .opacity(progress * progress),
+            )
+            .into_any_element()
     }
 
     fn ensure_film_thumbs(&self, ids: &[Uuid], idx: Option<usize>, cx: &mut Context<Self>) {
@@ -148,20 +173,43 @@ impl MainWindow {
         self.ensure_thumbs(&need, cx);
     }
 
+    fn gallery_image(
+        &self,
+        image: std::sync::Arc<gpui::RenderImage>,
+        p: f32,
+    ) -> impl IntoElement + use<> {
+        let strip = self.orig_strip.fitted.clone();
+        let offset = gpui::point(px(self.orig.tx), px(self.orig.ty));
+        let size = gpui::size(
+            px(self.orig.img_w * self.orig.scale),
+            px(self.orig.img_h * self.orig.scale),
+        );
+        canvas(
+            |_, _, _| {},
+            move |stage, _, window, _| {
+                let from = strip.get();
+                let origin = from.origin + (stage.origin + offset - from.origin) * p;
+                let bounds =
+                    gpui::Bounds::new(origin, from.size + (size - from.size).map(|d| d * p));
+                window
+                    .paint_image(bounds, bounds, Default::default(), image, 0, false)
+                    .ok();
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
     fn render_orig_stage(
         &self,
         full: Option<std::sync::Arc<gpui::RenderImage>>,
         at_start: bool,
         at_end: bool,
+        progress: f32,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement + use<> {
         let entity = cx.entity();
         let img_data = full.clone();
-        let img_w = self.orig.img_w;
-        let img_h = self.orig.img_h;
-        let scale = self.orig.scale;
-        let tx = self.orig.tx;
-        let ty = self.orig.ty;
         let panning = self.orig.is_image_panning();
         div()
             .id("orig-stage")
@@ -200,24 +248,22 @@ impl MainWindow {
                 .size_full(),
             )
             .when_some(full, |d, img_data| {
-                d.child(
-                    img(img_data)
-                        .absolute()
-                        .left(px(tx))
-                        .top(px(ty))
-                        .w(px((img_w * scale).max(1.0)))
-                        .h(px((img_h * scale).max(1.0)))
-                        .object_fit(gpui::ObjectFit::Fill),
-                )
+                d.child(self.gallery_image(img_data, progress))
             })
-            .child(nav_disc(
-                "orig-prev",
-                IconKind::Collapse,
-                true,
-                at_start,
-                cx,
-            ))
-            .child(nav_disc("orig-next", IconKind::Expand, false, at_end, cx))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(progress * progress)
+                    .child(nav_disc(
+                        "orig-prev",
+                        IconKind::Collapse,
+                        true,
+                        at_start,
+                        cx,
+                    ))
+                    .child(nav_disc("orig-next", IconKind::Expand, false, at_end, cx)),
+            )
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
                 let dy: f32 = ev.delta.pixel_delta(window.line_height()).y.into();
                 if dy.abs() < 0.2 {
@@ -249,7 +295,7 @@ impl MainWindow {
         copy_flashed: bool,
         reveal_enabled: bool,
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement + use<> {
+    ) -> gpui::Div {
         let entity = cx.entity();
         div()
             .absolute()
@@ -308,7 +354,7 @@ impl MainWindow {
         thumbs: &[(Uuid, Option<std::sync::Arc<gpui::RenderImage>>)],
         selected: Option<Uuid>,
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement + use<> {
+    ) -> gpui::Stateful<gpui::Div> {
         let content_w = film_content_w(thumbs.len());
         let entity = cx.entity();
         let mut row = div()

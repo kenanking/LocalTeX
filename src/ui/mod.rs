@@ -8,6 +8,7 @@ mod intake;
 pub(crate) mod intake_paper;
 mod main_window;
 mod media;
+mod motion;
 mod orig_view;
 mod preview_doc;
 mod scroll;

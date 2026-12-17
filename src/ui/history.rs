@@ -1,5 +1,5 @@
 use std::ops::Range;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use chrono::{DateTime, Local};
 use gpui::{
@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::detail::{DETAIL_GUTTERS, MIN_SPLIT_W};
 use super::main_window::MainWindow;
+use super::motion;
 use super::scroll::{Bar, ScrollArea};
 use super::theme;
 use super::tooltip::{Group, Tip, Tooltip};
@@ -103,6 +104,8 @@ pub(crate) struct HistoryPane {
     pub fold: SidebarFold,
     pub scroll: UniformListScrollHandle,
     pub area: ScrollArea,
+    last_count: Option<usize>,
+    arriving: Option<(Uuid, Instant)>,
 }
 
 impl HistoryPane {
@@ -113,21 +116,45 @@ impl HistoryPane {
             fold: SidebarFold::seed(win_w, pinned),
             scroll,
             area,
+            last_count: None,
+            arriving: None,
         }
     }
 }
 
 impl MainWindow {
     pub(crate) fn render_history(
-        &self,
+        &mut self,
         n_docs: usize,
         fold: SidebarFold,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let collapsed = fold.collapsed;
+        let open = motion::value(
+            "sidebar-fold",
+            f32::from(!fold.collapsed),
+            motion::STANDARD,
+            window,
+            cx,
+        );
+        let collapsed = open <= 0.25;
         let (date_preset, width, ids, selected, searching, paused) = {
             let state = self.state.read(cx);
-            let width = fold.width(true, state.prefs.sidebar_width);
+            let width = fold.width(false, state.prefs.sidebar_width);
+            let count = state.snip_count();
+            if !state.is_bootstrapping()
+                && self
+                    .history
+                    .last_count
+                    .replace(count)
+                    .is_some_and(|n| count > n)
+            {
+                self.history.arriving = state
+                    .visible_ids()
+                    .first()
+                    .copied()
+                    .map(|id| (id, Instant::now()));
+            }
             (
                 state.date_preset(),
                 width,
@@ -137,6 +164,16 @@ impl MainWindow {
                 state.search_paused(),
             )
         };
+        let mut arrival = None;
+        if let Some((id, start)) = self.history.arriving {
+            let t = start.elapsed().as_secs_f32() / 0.16;
+            if t < 1. && !super::scroll::reduced_motion(cx) && ids.first() == Some(&id) {
+                arrival = Some((1. - t).powi(3));
+                window.request_animation_frame();
+            } else {
+                self.history.arriving = None;
+            }
+        }
         let mut list = div()
             .id("history")
             .role(gpui::Role::ListBox)
@@ -150,7 +187,7 @@ impl MainWindow {
                 }),
             )
             .relative()
-            .w(px(width))
+            .w(px(if collapsed { SIDEBAR_RAIL } else { width }))
             .flex_shrink_0()
             .h_full()
             .flex()
@@ -304,6 +341,15 @@ impl MainWindow {
                                 state_ent.clone(),
                             )
                             .map(|mut control| {
+                                if idx == 0
+                                    && let Some(remaining) = arrival
+                                {
+                                    control.element = control
+                                        .element
+                                        .relative()
+                                        .top(px(5. * remaining))
+                                        .opacity(1. - remaining);
+                                }
                                 if selected && keyboard_focus {
                                     control.element =
                                         control.element.border_color(rgb(theme::ACCENT));
@@ -363,7 +409,19 @@ impl MainWindow {
             );
         }
 
-        list
+        let opacity = if collapsed {
+            1. - open * 4.
+        } else {
+            (open - 0.25) / 0.75
+        };
+        div()
+            .flex()
+            .flex_none()
+            .h_full()
+            .w(px(SIDEBAR_RAIL + (width - SIDEBAR_RAIL) * open))
+            .bg(rgb(theme::BG))
+            .when(open < 1., |d| d.overflow_hidden())
+            .child(list.opacity(opacity))
     }
 
     fn render_history_header(

@@ -21,7 +21,7 @@ pub(super) fn page(
     state: Entity<AppState>,
     expanded: Option<bool>,
     has_ink: bool,
-    window: &Window,
+    window: &mut Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let small = window.viewport_size().width < px(650.);
@@ -128,7 +128,14 @@ pub(super) fn page(
             ))
         });
     let rows = vec![
-        update_card(settings, state, expanded.unwrap_or(!small), has_ink, cx),
+        update_card(
+            settings,
+            state,
+            expanded.unwrap_or(!small),
+            has_ink,
+            window,
+            cx,
+        ),
         options.into_any_element(),
     ];
     div()
@@ -290,6 +297,7 @@ fn update_card(
     state: Entity<AppState>,
     expanded: bool,
     has_ink: bool,
+    window: &mut Window,
     cx: &App,
 ) -> AnyElement {
     let app = state.read(cx);
@@ -459,7 +467,45 @@ fn update_card(
     {
         content = content.children(bar("app", &updater.transfer, target.size));
         let label = rust_i18n::t!("update.notes", version = &target.version);
-        let mut notes = div()
+        let (progress, details) =
+            super::motion::disclosure("release-disclosure", expanded, window, cx, || {
+                let mut details = div().flex().flex_col().gap_1();
+                let mut lines = target
+                    .notes
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                    .peekable();
+                if lines.peek().is_none() {
+                    let tag = target.version.clone();
+                    details = details.child(link(
+                        "release-details",
+                        t("update.release"),
+                        move |_, cx| {
+                            cx.open_url(&format!("{REPO}/releases/tag/v{tag}"));
+                        },
+                    ));
+                }
+                for line in lines.take(4) {
+                    let line = line
+                        .trim_start_matches(['-', '*', ' '])
+                        .split(" by @")
+                        .next()
+                        .unwrap_or(line);
+                    details = details.child(
+                        div()
+                            .w_full()
+                            .text_xs()
+                            .text_color(rgb(theme::MUTED))
+                            .child(format!(
+                                " •  {}",
+                                line.chars().take(200).collect::<String>()
+                            )),
+                    );
+                }
+                details
+            });
+        let notes = div()
             .flex()
             .flex_col()
             .gap_1()
@@ -471,9 +517,11 @@ fn update_card(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(link(
+                    .child(super::disclosure_button(
                         "app-notes",
-                        format!("{}  {label}", if expanded { "▾" } else { "▸" }),
+                        label.to_string(),
+                        progress,
+                        theme::ACCENT,
                         move |_, cx| {
                             settings.update(cx, |pane, cx| {
                                 pane.notes_expanded = Some(!expanded);
@@ -487,42 +535,7 @@ fn update_card(
                         }))
                     }),
             );
-        if expanded {
-            let mut lines = target
-                .notes
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                .peekable();
-            if lines.peek().is_none() {
-                let tag = target.version.clone();
-                notes = notes.child(link(
-                    "release-details",
-                    t("update.release"),
-                    move |_, cx| {
-                        cx.open_url(&format!("{REPO}/releases/tag/v{tag}"));
-                    },
-                ));
-            }
-            for line in lines.take(4) {
-                let line = line
-                    .trim_start_matches(['-', '*', ' '])
-                    .split(" by @")
-                    .next()
-                    .unwrap_or(line);
-                notes = notes.child(
-                    div()
-                        .w_full()
-                        .text_xs()
-                        .text_color(rgb(theme::MUTED))
-                        .child(format!(
-                            " •  {}",
-                            line.chars().take(200).collect::<String>()
-                        )),
-                );
-            }
-        }
-        content = content.child(notes);
+        content = content.child(notes.children(details));
     }
     content.into_any_element()
 }

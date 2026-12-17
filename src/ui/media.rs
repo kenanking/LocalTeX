@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Priority, RenderImage, prelude::*};
 use uuid::Uuid;
 
+use super::intake::IntakePhase;
 use super::intake_paper::IntakePaperSpec;
 use super::main_window::MainWindow;
 use crate::cache::{MediaCache, thumb_retain_ids};
@@ -243,7 +244,11 @@ impl MainWindow {
     }
 
     pub(crate) fn ensure_selected_full(&mut self, cx: &mut Context<Self>) {
-        if self.intake.is_some() {
+        if self
+            .intake
+            .as_ref()
+            .is_some_and(|batch| batch.phase == IntakePhase::Running)
+        {
             return;
         }
         let (id, pixels) = {
@@ -278,7 +283,11 @@ impl MainWindow {
     }
 
     pub(crate) fn schedule_derived(&mut self, cx: &mut Context<Self>) {
-        if self.intake.is_some() {
+        if self
+            .intake
+            .as_ref()
+            .is_some_and(|batch| batch.phase == IntakePhase::Running)
+        {
             return;
         }
         let selected = {
