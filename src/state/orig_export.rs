@@ -37,11 +37,24 @@ impl AppState {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let bytes = cx
-                .background_spawn(async move { load_png_bytes(job) })
+            #[cfg(target_os = "windows")]
+            let copied = cx
+                .background_spawn(async move {
+                    let png = load_png_bytes(&job)?;
+                    let pixels = match &job {
+                        OrigPng::Encode(img) => Some(img.as_ref()),
+                        OrigPng::File { fallback, .. } => fallback.as_deref(),
+                    };
+                    crate::desktop::write_image(&png, pixels)
+                })
                 .await;
+            #[cfg(not(target_os = "windows"))]
+            let copied = cx
+                .background_spawn(async move { load_png_bytes(&job) })
+                .await
+                .and_then(|png| cx.update(|cx| crate::desktop::write_clipboard_png(png, cx)));
             finish_orig_work(this, cx, "copy original", "err.copy_image", |this, cx| {
-                crate::desktop::write_clipboard_png(bytes?, cx)?;
+                copied?;
                 this.flash_orig_copy(id, cx);
                 Ok(())
             });
@@ -87,10 +100,17 @@ impl AppState {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let path = cx.background_spawn(async move { store.png_path(id) }).await;
-            finish_orig_work(this, cx, "reveal original", "err.open_folder", |_, cx| {
-                cx.reveal_path(&path?);
-                Ok(())
+            #[cfg(target_os = "windows")]
+            let revealed = cx
+                .background_spawn(async move { crate::desktop::reveal_file(&store.png_path(id)?) })
+                .await;
+            #[cfg(not(target_os = "windows"))]
+            let revealed = cx
+                .background_spawn(async move { store.png_path(id) })
+                .await
+                .map(|path| cx.update(|cx| cx.reveal_path(&path)));
+            finish_orig_work(this, cx, "reveal original", "err.open_folder", |_, _| {
+                revealed
             });
         })
         .detach();
@@ -157,18 +177,20 @@ fn finish_orig_work(
     }
 }
 
-fn load_png_bytes(job: OrigPng) -> anyhow::Result<Vec<u8>> {
+fn load_png_bytes(job: &OrigPng) -> anyhow::Result<Vec<u8>> {
     match job {
         OrigPng::Encode(img) => crate::imgutil::encode_png_fast(img.as_ref()),
         OrigPng::File {
             store,
             id,
             fallback,
-        } => match store.png_path(id) {
+        } => match store.png_path(*id) {
             Ok(path) => Ok(std::fs::read(path)?),
             Err(_) => {
-                let img = fallback.ok_or_else(|| anyhow::anyhow!("png missing"))?;
-                crate::imgutil::encode_png_fast(img.as_ref())
+                let img = fallback
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("png missing"))?;
+                crate::imgutil::encode_png_fast(img)
             }
         },
     }

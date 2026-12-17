@@ -75,6 +75,28 @@ pub(crate) fn attach_main_window() {
     }
 }
 
+pub(crate) fn reveal_file(path: &std::path::Path) -> anyhow::Result<()> {
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName};
+    use windows::core::HSTRING;
+
+    let name = HSTRING::from(path);
+    let mut item = std::ptr::null_mut();
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let result = SHParseDisplayName(&name, None, &mut item, 0, None).and_then(|()| {
+            // With no child list, the absolute item identifies both folder and selection.
+            let result = SHOpenFolderAndSelectItems(item, None, 0);
+            CoTaskMemFree(Some(item.cast()));
+            result
+        });
+        CoUninitialize();
+        Ok(result?)
+    }
+}
+
 fn flush_session() -> bool {
     let deadline = Instant::now() + Duration::from_secs(4);
     let writers = SESSION_WRITERS.lock().expect("session writers").clone();
@@ -140,15 +162,17 @@ fn session_confirmed(message: u32, wparam: WPARAM) -> bool {
     message == WM_ENDSESSION && wparam.0 != 0
 }
 
-pub(crate) fn main_is_visible() -> bool {
+pub(super) fn main_window() -> Option<HWND> {
     SESSION_HOOK
         .lock()
         .ok()
         .and_then(|slot| *slot)
-        .is_some_and(|raw| {
-            let hwnd = HWND(raw as *mut core::ffi::c_void);
-            unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
-        })
+        .map(|raw| HWND(raw as *mut core::ffi::c_void))
+}
+
+pub(crate) fn main_is_visible() -> bool {
+    main_window()
+        .is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() })
 }
 /// `SW_HIDE` removes the window from the taskbar. `SW_MINIMIZE` does not.
 pub(crate) fn hide_main_window() {
@@ -332,6 +356,21 @@ mod tests {
         assert!(!session_confirmed(WM_ENDSESSION, WPARAM(0)));
         assert!(session_confirmed(WM_ENDSESSION, WPARAM(1)));
         assert!(!session_confirmed(WM_CLOSE, WPARAM(1)));
+    }
+
+    #[test]
+    fn reveal_missing_file_reports_failure_and_releases_com() {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+
+        let missing = std::env::temp_dir()
+            .join(uuid::Uuid::new_v4().to_string())
+            .join("missing.png");
+        assert!(super::reveal_file(&missing).is_err());
+        // A leaked single-threaded apartment would prevent this change of mode.
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+            CoUninitialize();
+        }
     }
 
     #[test]

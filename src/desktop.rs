@@ -22,11 +22,13 @@ mod other;
 mod win;
 #[cfg(target_os = "windows")]
 pub(crate) use win::{
-    attach_main_window, disconnect_accessibility, main_is_visible, session_pending,
+    attach_main_window, disconnect_accessibility, main_is_visible, reveal_file, session_pending,
     set_session_writers,
 };
 #[cfg(target_os = "windows")]
 mod win_clipboard;
+#[cfg(target_os = "windows")]
+pub(crate) use win_clipboard::write_image;
 #[cfg(target_os = "windows")]
 mod win_cursor;
 #[cfg(target_os = "windows")]
@@ -260,6 +262,7 @@ pub fn decode_clipboard_image(bytes: Vec<u8>) -> anyhow::Result<image::RgbaImage
 }
 
 /// Write PNG bytes to the system clipboard so other apps can paste the image.
+#[cfg(not(target_os = "windows"))]
 pub fn write_clipboard_png(png: Vec<u8>, cx: &mut gpui::App) -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     {

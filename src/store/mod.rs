@@ -136,7 +136,7 @@ impl Store {
     }
 
     fn image_path(&self, id: Uuid) -> PathBuf {
-        self.root.join(format!("snips/{id}.png"))
+        self.root.join("snips").join(format!("{id}.png"))
     }
 
     #[cfg(test)]
@@ -587,7 +587,8 @@ mod tests {
         let id = doc.id;
         store.insert_ready(&doc).unwrap();
         let path = store.png_path(id).unwrap();
-        assert_eq!(path, root.join(format!("snips/{id}.png")));
+        let expected = root.join("snips").join(format!("{id}.png"));
+        assert_eq!(path.as_os_str(), expected.as_os_str());
         assert!(path.is_file());
         let (blocks, ocr) = store.load_block_pair(id).unwrap();
         assert_eq!(blocks[0].text, "hello");
