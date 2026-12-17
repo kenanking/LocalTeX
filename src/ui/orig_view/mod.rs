@@ -9,13 +9,10 @@ pub(crate) use chrome::{source_done_disc, source_hud_bar, source_hud_disc, sourc
 pub(crate) use geom::fit_scale;
 pub(crate) use strip::{OrigStrip, OrigStripFrame, clamp_strip_h, max_strip_h};
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use gpui::{Bounds, Pixels, ScrollHandle, px};
+use gpui::{Bounds, Pixels, px};
 use uuid::Uuid;
 
-use super::scroll::ScrollThumbDrag;
+use super::scroll::ScrollArea;
 
 use geom::{
     ZOOM_MAX, ZOOM_MIN, film_cell_w, film_pan_offset, film_scroll_to_show, film_thumb_left,
@@ -57,8 +54,7 @@ pub(crate) struct OrigView {
     pub stage_ox: f32,
     pub stage_oy: f32,
     pointer: OrigPointer,
-    pub film: ScrollHandle,
-    pub film_thumb: Rc<RefCell<Option<ScrollThumbDrag>>>,
+    pub film: ScrollArea,
     film_view_w: f32,
     film_reveal: Option<usize>,
     shown_id: Option<Uuid>,
@@ -80,8 +76,7 @@ impl OrigView {
             stage_ox: 0.0,
             stage_oy: 0.0,
             pointer: OrigPointer::Idle,
-            film: ScrollHandle::new(),
-            film_thumb: Rc::new(RefCell::new(None)),
+            film: ScrollArea::default(),
             film_view_w: 0.0,
             film_reveal: None,
             shown_id: None,
@@ -96,10 +91,7 @@ impl OrigView {
         self.film_reveal = None;
         self.shown_id = None;
         self.fit = 0.0;
-        let mut off = self.film.offset();
-        off.x = px(0.);
-        off.y = px(0.);
-        self.film.set_offset(off);
+        self.film.reset();
     }
 
     pub fn open_view(&mut self) {
@@ -252,7 +244,7 @@ impl OrigView {
     }
 
     pub fn begin_film_pan(&mut self, x: f32, pending_id: Option<Uuid>) {
-        let start_off: f32 = self.film.offset().x.into();
+        let start_off: f32 = self.film.handle.offset().x.into();
         self.pointer = OrigPointer::Film(FilmPan {
             origin_x: x,
             start_off,
@@ -267,11 +259,11 @@ impl OrigView {
         };
         let dx = x - pan.origin_x;
         pan.dist = dx.abs();
-        let max: f32 = self.film.max_offset().x.into();
+        let max: f32 = self.film.handle.max_offset().x.into();
         let new_off = film_pan_offset(pan.start_off, dx, max);
-        let mut off = self.film.offset();
+        let mut off = self.film.handle.offset();
         off.x = px(new_off);
-        self.film.set_offset(off);
+        self.film.handle.set_offset(off);
     }
 
     /// Clicked thumbnail id when the gesture stayed inside `CLICK_SLOP`.
@@ -308,23 +300,23 @@ impl OrigView {
     }
 
     pub fn apply_film_reveal(&mut self) {
-        if matches!(self.pointer, OrigPointer::Film(_)) || self.film_thumb.borrow().is_some() {
+        if matches!(self.pointer, OrigPointer::Film(_)) || self.film.dragging() {
             return;
         }
         let Some(i) = self.film_reveal else {
             return;
         };
-        let view_w: f32 = self.film.bounds().size.width.into();
+        let view_w: f32 = self.film.handle.bounds().size.width.into();
         if view_w <= 1.0 {
             return;
         }
-        let max: f32 = self.film.max_offset().x.into();
-        let cur: f32 = self.film.offset().x.into();
+        let max: f32 = self.film.handle.max_offset().x.into();
+        let cur: f32 = self.film.handle.offset().x.into();
         let next = film_scroll_to_show(cur, max, view_w, film_thumb_left(i), film_cell_w());
         if (next - cur).abs() > 0.5 {
-            let mut off = self.film.offset();
+            let mut off = self.film.handle.offset();
             off.x = px(next);
-            self.film.set_offset(off);
+            self.film.handle.set_offset(off);
         }
         self.film_reveal = None;
     }

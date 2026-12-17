@@ -1,80 +1,529 @@
-//! Overlay scrollbars and nested horizontal panes for the preview.
+//! Overlay indicators for GPUI scroll handles.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, Element, EntityId, LayoutId, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Style, Window, div,
-    prelude::*, px,
+    AnyElement, App, Bounds, CursorStyle, DispatchPhase, EntityId, Hitbox, HitboxBehavior,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ScrollHandle,
+    SharedString, Task, TouchDragEvent, TouchPhase, Window, bounds, canvas, div, fill, point,
+    prelude::*, px, rgb, size,
 };
 
 use super::theme;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ScrollAxis {
-    Horizontal,
-    Vertical,
+const END: f32 = 3.;
+const HOLD: Duration = Duration::from_millis(800);
+const FADE: f32 = 0.2;
+const PAGE: f32 = 0.26;
+const H_GUTTER: f32 = 8.;
+
+#[derive(Clone, Copy)]
+struct Preferences {
+    auto_hide: bool,
+    reduced_motion: bool,
+    contrast: Option<(Rgba, Rgba)>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ScrollbarTone {
-    /// Settings gutter: 12px hit, 6px thumb.
-    Default,
-    /// Preview formula / page bars: 8px hit, 3px thumb, lighter fill.
-    Subtle,
-    Active,
-    /// Dark gallery filmstrip: 6px hit, 2px thumb, white-on-dark.
-    OnDark,
-}
+impl gpui::Global for Preferences {}
 
-/// GPUI `overflow_y_scroll` enables wheel scrolling but does not
-/// paint a native thumb. Overlay this on a `relative` parent that
-/// `track_scroll`s the same handle. Drag is stored in `drag` and applied
-/// from the window `on_mouse_move` (thumbs are too thin to track moves).
-pub struct ScrollThumbDrag {
-    pub vertical: bool,
-    pub start_mouse: f32,
-    pub start_offset: f32,
-    pub travel: f32,
-    pub max: f32,
-    pub handle: ScrollHandle,
-}
-
-pub fn apply_thumb_drag(drag: &RefCell<Option<ScrollThumbDrag>>, pos: Point<Pixels>) -> bool {
-    let Some(d) = drag.borrow().as_ref().map(|d| {
-        (
-            d.vertical,
-            d.start_mouse,
-            d.start_offset,
-            d.travel,
-            d.max,
-            d.handle.clone(),
-        )
-    }) else {
-        return false;
-    };
-    let (vertical, start_mouse, start_offset, travel, max, handle) = d;
-    let mouse = if vertical {
-        f32::from(pos.y)
-    } else {
-        f32::from(pos.x)
-    };
-    let ratio = if travel > 0.5 {
-        (mouse - start_mouse) / travel
-    } else {
-        0.0
-    };
-    let new_off = clamp_neg(start_offset - ratio * max, max);
-    let mut off = handle.offset();
-    if vertical {
-        off.y = px(new_off);
-    } else {
-        off.x = px(new_off);
+impl Preferences {
+    fn hide_at_rest(self, touch: bool) -> bool {
+        self.contrast.is_none() && (touch || self.auto_hide)
     }
-    handle.set_offset(off);
-    true
+}
+
+pub(super) fn refresh_preferences(cx: &mut App) {
+    #[cfg(target_os = "windows")]
+    let (reduced_motion, contrast) = windows_preferences();
+    #[cfg(not(target_os = "windows"))]
+    let (reduced_motion, contrast) = (false, None);
+    cx.set_global(Preferences {
+        auto_hide: cx.should_auto_hide_scrollbars(),
+        reduced_motion,
+        contrast,
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn windows_preferences() -> (bool, Option<(Rgba, Rgba)>) {
+    use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor};
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
+    };
+    let mut animations = 1i32;
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: SPI writes a BOOL and a sized HIGHCONTRASTW into live stack storage.
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut animations).cast()),
+            Default::default(),
+        );
+        let _ = SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            Some((&raw mut contrast).cast()),
+            Default::default(),
+        );
+        let colors = contrast.dwFlags.contains(HCF_HIGHCONTRASTON).then(|| {
+            let color = |index| rgb(GetSysColor(index).swap_bytes() >> 8);
+            (color(COLOR_WINDOWTEXT), color(COLOR_WINDOW))
+        });
+        (animations == 0, colors)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Bar {
+    Right(f32),
+    Formula,
+    Table,
+    Film,
+}
+
+impl Bar {
+    fn axis(self, p: Point<Pixels>) -> f32 {
+        if matches!(self, Self::Right(_)) {
+            p.y.into()
+        } else {
+            p.x.into()
+        }
+    }
+
+    fn lane(self, pane: Bounds<Pixels>, clip: Bounds<Pixels>) -> (Bounds<Pixels>, bool) {
+        if let Self::Right(width) = self {
+            return (
+                bounds(
+                    point(pane.right() - px(width), pane.top()),
+                    size(px(width), pane.size.height),
+                ),
+                false,
+            );
+        }
+        let bottom = if matches!(self, Self::Table) {
+            pane.bottom().min(clip.bottom() - px(2.))
+        } else {
+            pane.bottom()
+        };
+        let stuck = bottom < pane.bottom();
+        let depth = if stuck {
+            (f32::from(clip.size.height) * 0.25).clamp(8., 16.)
+        } else if matches!(self, Self::Film) {
+            6.
+        } else {
+            H_GUTTER
+        };
+        let top = (bottom - px(depth)).max(pane.top());
+        (
+            bounds(
+                point(pane.left(), top),
+                size(pane.size.width, (bottom - top).max(px(0.))),
+            ),
+            stuck,
+        )
+    }
+
+    fn rect(self, lane: Bounds<Pixels>, start: f32, length: f32, width: f32) -> Bounds<Pixels> {
+        let vertical = matches!(self, Self::Right(_));
+        let depth = f32::from(if vertical {
+            lane.size.width
+        } else {
+            lane.size.height
+        });
+        let width = width.min(depth);
+        let inset = ((depth - width) * 0.5).min(3.);
+        if vertical {
+            bounds(
+                point(lane.right() - px(inset + width), lane.top() + px(start)),
+                size(px(width), px(length)),
+            )
+        } else {
+            bounds(
+                point(lane.left() + px(start), lane.bottom() - px(inset + width)),
+                size(px(length), px(width)),
+            )
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct ScrollArea {
+    pub handle: ScrollHandle,
+    state: Rc<RefCell<BarState>>,
+}
+
+#[derive(Default)]
+struct BarState {
+    drag: Option<(f32, f32)>,
+    page: Option<Page>,
+    last_offset: f32,
+    last_frame: Option<Instant>,
+    length: f32,
+    hover: f32,
+    active: bool,
+    hide_at: Option<Instant>,
+    wake: Option<Task<()>>,
+}
+
+struct Page {
+    start: Instant,
+    from: f32,
+    to: f32,
+    expected: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Thumb {
+    view: f32,
+    max: f32,
+    offset: f32,
+    length: f32,
+}
+
+impl Thumb {
+    fn travel(self) -> f32 {
+        self.view - END * 2. - self.length
+    }
+
+    fn start(self) -> f32 {
+        END + (self.offset / self.max).clamp(0., 1.) * self.travel()
+    }
+
+    fn page_to(self, at: f32) -> f32 {
+        let direction = if at < self.start() { -1. } else { 1. };
+        (self.offset + direction * self.view * 0.9).clamp(0., self.max)
+    }
+}
+
+fn thumb_length(view: f32, max: f32) -> f32 {
+    let track = (view - END * 2.).max(0.);
+    // In a stacked editor the entire preview track can be shorter than 32px.
+    (track * view / (view + max)).max(32.).min(track * 0.4)
+}
+
+fn approach(value: f32, target: f32, step: f32) -> f32 {
+    if (value - target).abs() <= step {
+        target
+    } else {
+        value + (target - value).signum() * step
+    }
+}
+
+fn opacity(hide_at: Option<Instant>, now: Instant, reduced: bool) -> f32 {
+    match hide_at {
+        Some(at) if now < at => 1.,
+        Some(at) if !reduced => (1. - (now - at).as_secs_f32() / FADE).max(0.),
+        _ => 0.,
+    }
+}
+
+impl BarState {
+    fn animate(&mut self, view: f32, max: f32, now: Instant, reduced: bool) -> bool {
+        let dt = self
+            .last_frame
+            .replace(now)
+            .map_or(0., |last| (now - last).as_secs_f32().min(0.04));
+
+        let target = thumb_length(view, max);
+        let track = view - END * 2.;
+        if reduced || self.length == 0. || (target - self.length).abs() < 0.1 {
+            self.length = target;
+        } else {
+            self.length += (target - self.length) * (1. - (-14. * dt).exp());
+            self.length = self.length.min(track * 0.4);
+        }
+        let emphasis = if self.active { 1. } else { 0. };
+        self.hover = if reduced {
+            emphasis
+        } else {
+            approach(self.hover, emphasis, dt / 0.15)
+        };
+
+        self.hover != emphasis || self.length != target
+    }
+}
+
+impl ScrollArea {
+    pub fn with_handle(handle: ScrollHandle) -> Self {
+        Self {
+            handle,
+            ..Self::default()
+        }
+    }
+
+    pub fn reset(&self) {
+        self.handle.set_offset(Point::default());
+        *self.state.borrow_mut() = BarState::default();
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.state.borrow().drag.is_some()
+    }
+
+    fn set_offset(&self, bar: Bar, offset: f32) {
+        let mut p = self.handle.offset();
+        if matches!(bar, Bar::Right(_)) {
+            p.y = px(-offset);
+        } else {
+            p.x = px(-offset);
+        }
+        self.handle.set_offset(p);
+    }
+
+    // The sibling scroller has already measured and clamped its handle this frame.
+    pub fn overlay(&self, bar: Bar) -> impl IntoElement + use<> {
+        let area = self.clone();
+        canvas(
+            move |_, window, _| {
+                let pane = area.handle.bounds();
+                let clip = window.content_mask().bounds;
+                let max = bar.axis(area.handle.max_offset());
+                let view = bar.axis(pane.size.into());
+                let (lane, stuck) = bar.lane(pane, clip);
+                if max <= 0.
+                    || view <= END * 2.
+                    || !lane.intersects(&clip)
+                    || lane.size.height <= px(0.)
+                {
+                    *area.state.borrow_mut() = BarState::default();
+                    return None;
+                }
+                let hit = window.insert_hitbox(lane, HitboxBehavior::BlockMouseExceptScroll);
+                Some((area, hit, view, max, stuck))
+            },
+            move |_, frame, window, cx| {
+                let Some((area, hit, view, max, stuck)) = frame else {
+                    return;
+                };
+                let prefs = *cx.global::<Preferences>();
+                let touch = window.last_input_was_touch();
+                let auto_hide = prefs.hide_at_rest(touch);
+                let reduced = prefs.reduced_motion || cx.reduce_motion();
+                let now = Instant::now();
+                let hovered = !touch && hit.is_hovered(window);
+                let mut s = area.state.borrow_mut();
+                let active = hovered || s.drag.is_some();
+                let offset = -bar.axis(area.handle.offset());
+                let track = view - END * 2.;
+                if let Some(page) = &mut s.page {
+                    if (offset - page.expected).abs() > 0.1 {
+                        s.page = None;
+                    } else {
+                        let t = if reduced {
+                            1.
+                        } else {
+                            ((now - page.start).as_secs_f32() / PAGE).min(1.)
+                        };
+                        page.expected =
+                            (page.from + (page.to - page.from) * (1. - (1. - t).powi(3))).min(max);
+                        area.set_offset(bar, page.expected);
+                        if t >= 1. {
+                            s.page = None;
+                        }
+                        window.request_animation_frame();
+                    }
+                }
+
+                let alpha = if !auto_hide || active {
+                    s.wake = None;
+                    s.hide_at = None;
+                    1.
+                } else {
+                    if offset != s.last_offset || s.active {
+                        s.hide_at = Some(now + HOLD);
+                        let view_id = window.current_view();
+                        s.wake = Some(cx.spawn(async move |cx| {
+                            cx.background_executor().timer(HOLD).await;
+                            cx.update(|cx| cx.notify(view_id));
+                        }));
+                    }
+                    opacity(s.hide_at, now, reduced)
+                };
+                s.active = active;
+                s.last_offset = offset;
+                let animating = s.animate(view, max, now, reduced);
+                if alpha > 0. && (animating || alpha < 1.) {
+                    window.request_animation_frame();
+                }
+
+                let metrics = Thumb {
+                    view,
+                    max,
+                    offset,
+                    length: s.length,
+                };
+                let lane = hit.bounds;
+                if alpha > 0. {
+                    let ink = if matches!(bar, Bar::Film) {
+                        theme::ON_ACCENT
+                    } else {
+                        theme::INK
+                    };
+                    let mut thumb = rgb(ink);
+                    let mut rail = thumb;
+                    let base = if auto_hide { 0.30 } else { 0.40 };
+                    thumb.a = alpha
+                        * if s.drag.is_some() {
+                            0.6
+                        } else {
+                            base + (0.5 - base) * s.hover
+                        };
+                    rail.a = alpha * 0.06 * s.hover;
+                    let mut width = 4. + 4. * s.hover;
+                    if let Some((fg, bg)) = prefs.contrast {
+                        thumb = fg;
+                        rail = bg;
+                        width = 8.;
+                    }
+                    if rail.a > 0. {
+                        window.paint_quad(
+                            fill(bar.rect(lane, END, track, 8.), rail).corner_radii(px(4.)),
+                        );
+                    }
+                    let rect = bar.rect(lane, metrics.start(), s.length, width);
+                    if stuck && !active && prefs.contrast.is_none() {
+                        let mut ring = rgb(theme::BG_RAISED);
+                        ring.a = alpha;
+                        window.paint_quad(fill(rect.dilate(px(2.)), ring).corner_radii(px(6.)));
+                        thumb = rgb(0xd6d6d6);
+                        thumb.a = alpha;
+                    }
+                    window.paint_quad(fill(rect, thumb).corner_radii(px(width / 2.)));
+                }
+                drop(s);
+                area.bind_input(bar, hit, metrics, reduced, alpha > 0., window);
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    fn drag_to(&self, bar: Bar, position: Point<Pixels>, max: f32, travel: f32) {
+        if let Some((start, offset)) = self.state.borrow().drag
+            && travel > 0.
+        {
+            let delta = (bar.axis(position) - start) * max / travel;
+            self.set_offset(bar, (offset + delta).clamp(0., max));
+        }
+    }
+
+    fn bind_input(
+        &self,
+        bar: Bar,
+        hit: Hitbox,
+        metrics: Thumb,
+        reduced: bool,
+        visible: bool,
+        window: &mut Window,
+    ) {
+        let Thumb {
+            max,
+            offset,
+            length,
+            ..
+        } = metrics;
+        let travel = metrics.travel();
+        let pos = metrics.start();
+        let lane = hit.bounds;
+        let hovered = hit.is_hovered(window);
+        window.set_cursor_style(CursorStyle::PointingHand, &hit);
+        let view_id = window.current_view();
+        let origin = bar.axis(lane.origin);
+        let area_down = self.clone();
+        let hit_id = hit.id;
+        window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble
+                || ev.button != MouseButton::Left
+                || window.last_input_was_touch()
+                || !hit_id.is_hovered(window)
+            {
+                return;
+            }
+            let mouse = bar.axis(ev.position);
+            let at = mouse - origin;
+            let mut s = area_down.state.borrow_mut();
+            s.page = None;
+            if (pos..=pos + length).contains(&at) && travel > 0. {
+                s.drag = Some((mouse, offset));
+            } else {
+                let to = metrics.page_to(at);
+                if reduced {
+                    area_down.set_offset(bar, to);
+                } else {
+                    s.page = Some(Page {
+                        start: Instant::now(),
+                        from: offset,
+                        to,
+                        expected: offset,
+                    });
+                }
+            }
+            cx.notify(view_id);
+            cx.stop_propagation();
+        });
+        if visible && travel > 0. {
+            let thumb = bar.rect(lane, pos, length, 8.);
+            let touch_area = self.clone();
+            let touch_hit = hit.clone();
+            window.on_mouse_event(move |ev: &TouchDragEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                match ev.phase {
+                    TouchPhase::Started => {
+                        let p = ev.start_position;
+                        if !thumb.dilate(px(8.)).contains(&p)
+                            || !touch_hit
+                                .is_hovered_at(p.clamp(&lane.origin, &lane.bottom_right()), window)
+                        {
+                            return;
+                        }
+                        let mut state = touch_area.state.borrow_mut();
+                        state.page = None;
+                        state.drag = Some((bar.axis(p), offset));
+                        window.prevent_default();
+                    }
+                    _ if !touch_area.dragging() => return,
+                    TouchPhase::Moved => touch_area.drag_to(bar, ev.position, max, travel),
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        touch_area.state.borrow_mut().drag = None
+                    }
+                }
+                cx.notify(view_id);
+                cx.stop_propagation();
+            });
+        }
+
+        let area = self.clone();
+        let state = self.state.clone();
+        attach_capture_mouse(
+            window,
+            move |ev, window, cx| {
+                if area.dragging() {
+                    if ev.dragging() {
+                        area.drag_to(bar, ev.position, max, travel);
+                    } else {
+                        area.state.borrow_mut().drag = None;
+                    }
+                    cx.notify(view_id);
+                } else if hovered != hit.is_hovered(window) {
+                    cx.notify(view_id);
+                }
+            },
+            move |ev, cx| {
+                if ev.button == MouseButton::Left && state.borrow_mut().drag.take().is_some() {
+                    cx.notify(view_id);
+                }
+            },
+        );
+    }
 }
 
 pub(crate) fn clamp_neg(offset: f32, max: f32) -> f32 {
@@ -108,280 +557,23 @@ pub fn attach_capture_mouse(
     });
 }
 
-/// Window-level mouse capture so scrollbar thumbs stay draggable after the
-/// cursor leaves the 12px hit target. GPUI `on_mouse_move` only fires when
-/// that element's hitbox is hovered.
-///
-/// `view` is captured at render. Do not call `window.current_view()` from
-/// these mouse callbacks — the view stack can be empty (`panic = "abort"`).
-pub struct ThumbDragCatcher {
-    drags: Vec<Rc<RefCell<Option<ScrollThumbDrag>>>>,
-    view: EntityId,
-}
-
-impl ThumbDragCatcher {
-    pub fn new(
-        drags: impl IntoIterator<Item = Rc<RefCell<Option<ScrollThumbDrag>>>>,
-        view: EntityId,
-    ) -> Self {
-        Self {
-            drags: drags.into_iter().collect(),
-            view,
-        }
-    }
-}
-
-impl Element for ThumbDragCatcher {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (window.request_layout(Style::default(), [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        _bounds: gpui::Bounds<Pixels>,
-        _state: &mut (),
-        _window: &mut Window,
-        _cx: &mut App,
-    ) {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        _bounds: gpui::Bounds<Pixels>,
-        _request: &mut (),
-        _prepaint: &mut (),
-        window: &mut Window,
-        _cx: &mut App,
-    ) {
-        let drags = self.drags.clone();
-        let view = self.view;
-        attach_capture_mouse(
-            window,
-            {
-                let drags = drags.clone();
-                move |event, _window, cx| {
-                    let mut any = false;
-                    for drag in &drags {
-                        if apply_thumb_drag(drag, event.position) {
-                            any = true;
-                        }
-                    }
-                    if any {
-                        cx.notify(view);
-                    }
-                }
-            },
-            move |event, _cx| {
-                if event.button == MouseButton::Left {
-                    for drag in &drags {
-                        drag.borrow_mut().take();
-                    }
-                }
-            },
-        );
-    }
-}
-
-pub(crate) const OVERLAY_THUMB_GUTTER: f32 = 8.0;
-
-pub(crate) fn overlay_chrome_hovered(hitbox_hovered: bool, pointer_in_pane: bool) -> bool {
-    hitbox_hovered || pointer_in_pane
-}
-
-pub(crate) fn overlay_pane_bounds(mut bounds: Bounds<Pixels>, axis: ScrollAxis) -> Bounds<Pixels> {
-    match axis {
-        ScrollAxis::Horizontal => bounds.size.height += px(OVERLAY_THUMB_GUTTER),
-        ScrollAxis::Vertical => bounds.size.width += px(OVERLAY_THUMB_GUTTER),
-    }
-    bounds
-}
-
-pub(crate) fn overlay_pointer_in_pane(
-    handle: &ScrollHandle,
-    axis: ScrollAxis,
-    mouse: Point<Pixels>,
-) -> bool {
-    overlay_pane_bounds(handle.bounds(), axis).contains(&mouse)
-}
-
-fn thumb_visible(hovered: bool, drag: &RefCell<Option<ScrollThumbDrag>>, vertical: bool) -> bool {
-    hovered
-        || drag
-            .borrow()
-            .as_ref()
-            .is_some_and(|d| d.vertical == vertical)
-}
-
-fn begin_thumb_drag(
-    drag: &Rc<RefCell<Option<ScrollThumbDrag>>>,
-    vertical: bool,
-    mouse: f32,
-    travel: f32,
-    max: f32,
-    handle: &ScrollHandle,
-) {
-    let start_offset = if vertical {
-        f32::from(handle.offset().y)
-    } else {
-        f32::from(handle.offset().x)
-    };
-    *drag.borrow_mut() = Some(ScrollThumbDrag {
-        vertical,
-        start_mouse: mouse,
-        start_offset,
-        travel,
-        max,
-        handle: handle.clone(),
-    });
-}
-
-pub fn overlay_scrollbar(
-    id: impl Into<SharedString>,
-    axis: ScrollAxis,
-    handle: &ScrollHandle,
-    drag: &Rc<RefCell<Option<ScrollThumbDrag>>>,
-    visible: bool,
-    tone: ScrollbarTone,
-) -> AnyElement {
-    let vertical = matches!(axis, ScrollAxis::Vertical);
-    let max: f32 = if vertical {
-        handle.max_offset().y.into()
-    } else {
-        handle.max_offset().x.into()
-    };
-    let view: f32 = if vertical {
-        handle.bounds().size.height.into()
-    } else {
-        handle.bounds().size.width.into()
-    };
-    let offset: f32 = if vertical {
-        handle.offset().y.into()
-    } else {
-        handle.offset().x.into()
-    };
-    let show = max > 1.0 && view > 1.0 && visible;
-    if !show {
-        return div().absolute().w(px(0.)).h(px(0.)).into_any();
-    }
-    let thumb_len = thumb_length(view, max);
-    let travel = (view - thumb_len).max(0.0);
-    let pos = if max > 0.0 {
-        (-offset / max).clamp(0.0, 1.0) * travel
-    } else {
-        0.0
-    };
-
-    let handle = handle.clone();
-    let drag = drag.clone();
-    let (hit_px, bar_px, inset_px, fill) = match tone {
-        ScrollbarTone::Default => (12.0, 6.0, 3.0, theme::scrollbar_thumb()),
-        ScrollbarTone::Subtle => (8.0, 3.0, 2.5, theme::scrollbar_thumb_subtle()),
-        ScrollbarTone::Active => (8.0, 3.0, 2.5, theme::scrollbar_thumb()),
-        ScrollbarTone::OnDark => (6.0, 2.0, 2.0, theme::film_scroll_thumb()),
-    };
-    let hit = div()
-        .id(id.into())
-        .absolute()
-        .occlude()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, {
-            let drag = drag.clone();
-            let handle = handle.clone();
-            move |ev, _, cx| {
-                let mouse = if vertical {
-                    f32::from(ev.position.y)
-                } else {
-                    f32::from(ev.position.x)
-                };
-                begin_thumb_drag(&drag, vertical, mouse, travel, max, &handle);
-                cx.stop_propagation();
-            }
-        });
-    if vertical {
-        hit.top(px(pos))
-            .right(px(0.))
-            .w(px(hit_px))
-            .h(px(thumb_len))
-            .child(
-                div()
-                    .ml(px(inset_px))
-                    .w(px(bar_px))
-                    .h_full()
-                    .rounded_full()
-                    .bg(fill),
-            )
-            .into_any()
-    } else {
-        hit.left(px(pos))
-            .bottom(px(0.))
-            .h(px(hit_px))
-            .w(px(thumb_len))
-            .child(
-                div()
-                    .mt(px(inset_px))
-                    .h(px(bar_px))
-                    .w_full()
-                    .rounded_full()
-                    .bg(fill),
-            )
-            .into_any()
-    }
-}
-
-/// Plumbing shared by every h_scroll_pane call: the pane's scroll handle plus
-/// the window-level drag / hover / notify channels for its overlay scrollbar.
-pub struct ScrollChrome<'a> {
-    pub handle: &'a ScrollHandle,
-    pub drag: &'a Rc<RefCell<Option<ScrollThumbDrag>>>,
-    pub hover: &'a Rc<RefCell<HashSet<String>>>,
-    pub view: EntityId,
-}
-
 /// Parent-width horizontal scroller. The inner child must have an explicit
 /// `content_w` or GPUI will not create a scroll region. Uses `overflow_x_hidden`
 /// (not `overflow_x_scroll`) so a vertical wheel is not remapped onto X —
 /// GPUI's default `overflow_x_scroll` maps `delta.y → delta.x`.
-#[allow(clippy::needless_borrow)]
 pub fn h_scroll_pane(
-    id: impl Into<SharedString>,
-    chrome: ScrollChrome<'_>,
-    content_w: f32,
-    content_h: f32,
+    id: String,
+    area: ScrollArea,
+    bar: Bar,
+    view: EntityId,
+    content_size: (f32, f32),
     center: bool,
     content: impl IntoElement,
 ) -> AnyElement {
-    let ScrollChrome {
-        handle,
-        drag,
-        hover,
-        view,
-    } = chrome;
-    let id = id.into();
-    let pane_key = id.to_string();
+    let (content_w, content_h) = content_size;
+    let handle = &area.handle;
     let scroll_id = SharedString::from(format!("{id}-h"));
     let inner_id = SharedString::from(format!("{id}-inner"));
-    let thumb_id = SharedString::from(format!("{id}-thumb"));
     let content_w = content_w.max(1.0);
     let content_h = content_h.max(1.0);
 
@@ -399,22 +591,12 @@ pub fn h_scroll_pane(
         );
 
     let scroller = div()
-        .on_children_prepainted({
-            // Scroll bounds are measured after the thumb has been rendered.
-            let handle = handle.clone();
-            let max = handle.max_offset().x;
-            let width = handle.bounds().size.width;
-            move |_, window, _| {
-                if handle.max_offset().x != max || handle.bounds().size.width != width {
-                    window.request_animation_frame();
-                }
-            }
-        })
         .id(scroll_id)
         .w_full()
         .min_w_0()
         .overflow_x_hidden()
-        .track_scroll(&handle)
+        .pb(px(H_GUTTER))
+        .track_scroll(handle)
         .when(center, |d| d.flex().justify_center())
         .on_scroll({
             let handle = handle.clone();
@@ -443,57 +625,13 @@ pub fn h_scroll_pane(
         })
         .child(inner);
 
-    let hovered = hover.borrow().contains(&pane_key);
-    let chrome_id = SharedString::from(format!("{id}-chrome"));
     div()
-        .id(chrome_id)
         .relative()
         .w_full()
         .min_w_0()
-        .pb(px(OVERLAY_THUMB_GUTTER))
-        .on_hover({
-            let hover = hover.clone();
-            let pane_key = pane_key.clone();
-            let handle = handle.clone();
-            move |hovered, window, cx| {
-                let mut set = hover.borrow_mut();
-                let was = set.contains(&pane_key);
-                let next = overlay_chrome_hovered(
-                    *hovered,
-                    overlay_pointer_in_pane(
-                        &handle,
-                        ScrollAxis::Horizontal,
-                        window.mouse_position(),
-                    ),
-                );
-                if next {
-                    set.insert(pane_key.clone());
-                } else {
-                    set.remove(&pane_key);
-                }
-                if was != next {
-                    cx.notify(view);
-                }
-            }
-        })
         .child(scroller)
-        .child(overlay_scrollbar(
-            thumb_id,
-            ScrollAxis::Horizontal,
-            handle,
-            drag,
-            true,
-            if thumb_visible(hovered, drag, false) {
-                ScrollbarTone::Active
-            } else {
-                ScrollbarTone::Subtle
-            },
-        ))
+        .child(area.overlay(bar))
         .into_any()
-}
-
-fn thumb_length(view: f32, max: f32) -> f32 {
-    (view * view / (view + max)).max(24.0).min(view)
 }
 
 /// Center only when the pane is measured and the content fits. Unmeasured
@@ -505,13 +643,109 @@ pub fn hscroll_should_center(content_w: f32, view_w: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{bounds, point, size};
 
     #[test]
-    fn scroll_thumb_never_exceeds_a_shrinking_viewport() {
-        assert_eq!(thumb_length(17.142857, 300.), 17.142857);
-        assert_eq!(thumb_length(40., 300.), 24.);
-        assert_eq!(thumb_length(100., 100.), 50.);
+    fn thumb_length_respects_floor_cap_and_short_tracks() {
+        assert_eq!(thumb_length(31., 300.), 10.);
+        assert_eq!(thumb_length(46., 300.), 16.);
+        assert_eq!(thumb_length(106., 500.), 32.);
+        assert_eq!(thumb_length(106., 1.), 40.);
+        assert_eq!(thumb_length(206., 618.), 50.);
+    }
+
+    #[test]
+    fn dragging_and_paging_use_the_capped_thumb_travel() {
+        let thumb = Thumb {
+            view: 206.,
+            max: 100.,
+            offset: 50.,
+            length: thumb_length(206., 100.),
+        };
+        assert_eq!(thumb.start(), 63.);
+        assert_eq!(thumb.page_to(20.), 0.);
+        assert_eq!(thumb.page_to(180.), 100.);
+        assert_eq!(Thumb { max: 500., ..thumb }.page_to(180.), 235.4);
+
+        let area = ScrollArea::default();
+        area.state.borrow_mut().drag = Some((70., 50.));
+        area.drag_to(
+            Bar::Right(16.),
+            point(px(0.), px(100.)),
+            thumb.max,
+            thumb.travel(),
+        );
+        assert_eq!(area.handle.offset().y, px(-75.));
+        area.drag_to(
+            Bar::Table,
+            point(px(180.), px(0.)),
+            thumb.max,
+            thumb.travel(),
+        );
+        assert_eq!(area.handle.offset(), point(px(-100.), px(-75.)));
+    }
+
+    #[test]
+    fn contrast_keeps_the_bar_visible_and_touch_suppresses_idle_bars() {
+        let mut prefs = Preferences {
+            auto_hide: false,
+            reduced_motion: false,
+            contrast: None,
+        };
+        assert!(!prefs.hide_at_rest(false));
+        assert!(prefs.hide_at_rest(true));
+        prefs.auto_hide = true;
+        assert!(prefs.hide_at_rest(false));
+        prefs.contrast = Some((rgb(0xffffff), rgb(0)));
+        assert!(!prefs.hide_at_rest(false));
+        assert!(!prefs.hide_at_rest(true));
+    }
+
+    #[test]
+    fn length_eases_on_content_changes_and_reduced_motion_snaps() {
+        let now = Instant::now();
+        let mut state = BarState::default();
+        assert!(!state.animate(206., 100., now, false));
+        assert_eq!(state.length, 80.);
+        state.active = true;
+        let next = now + Duration::from_millis(16);
+        assert!(state.animate(206., 618., next, false));
+        assert!((50.0..80.).contains(&state.length));
+        assert!((0.0..1.).contains(&state.hover));
+        assert!(!state.animate(206., 618., next, true));
+        assert_eq!(state.length, 50.);
+        assert_eq!(state.hover, 1.);
+    }
+
+    #[test]
+    fn auto_hide_waits_then_fades_unless_motion_is_reduced() {
+        let now = Instant::now();
+        assert_eq!(opacity(None, now, false), 0.);
+        assert_eq!(opacity(Some(now + HOLD), now, false), 1.);
+        assert_eq!(
+            opacity(Some(now), now + Duration::from_millis(100), false),
+            0.5
+        );
+        assert_eq!(
+            opacity(Some(now), now + Duration::from_millis(200), false),
+            0.
+        );
+        assert_eq!(opacity(Some(now), now, true), 0.);
+    }
+
+    #[test]
+    fn only_table_bars_follow_the_preview_bottom() {
+        let pane = bounds(point(px(10.), px(-80.)), size(px(300.), px(600.)));
+        let clip = bounds(point(px(0.), px(20.)), size(px(330.), px(400.)));
+        let (lane, stuck) = Bar::Table.lane(pane, clip);
+        assert!(stuck);
+        assert_eq!(lane.bottom(), px(418.));
+        assert_eq!(lane.left(), pane.left());
+        assert_eq!(lane.size.width, pane.size.width);
+        assert_eq!(Bar::Formula.lane(pane, clip).0.bottom(), pane.bottom());
+        let small = bounds(point(px(10.), px(20.)), size(px(300.), px(100.)));
+        let (lane, stuck) = Bar::Table.lane(small, clip);
+        assert!(!stuck);
+        assert_eq!(lane.bottom(), small.bottom());
     }
 
     #[test]
@@ -520,27 +754,5 @@ mod tests {
         assert!(!hscroll_should_center(800.0, 400.0));
         assert!(!hscroll_should_center(800.0, 0.0));
         assert!(!hscroll_should_center(120.0, 0.0));
-    }
-
-    #[test]
-    fn overlay_chrome_stays_hovered_when_an_occluding_thumb_covers_the_pane() {
-        assert!(overlay_chrome_hovered(true, false));
-        assert!(overlay_chrome_hovered(true, true));
-        assert!(overlay_chrome_hovered(false, true));
-        assert!(!overlay_chrome_hovered(false, false));
-    }
-
-    #[test]
-    fn overlay_pane_bounds_include_the_thumb_gutter() {
-        let pane = bounds(point(px(10.), px(20.)), size(px(100.), px(40.)));
-        let on_h_thumb = point(px(50.), px(64.));
-        let on_v_thumb = point(px(114.), px(40.));
-        assert!(!pane.contains(&on_h_thumb));
-        assert!(!pane.contains(&on_v_thumb));
-        assert!(overlay_pane_bounds(pane, ScrollAxis::Horizontal).contains(&on_h_thumb));
-        assert!(!overlay_pane_bounds(pane, ScrollAxis::Horizontal).contains(&on_v_thumb));
-        assert!(overlay_pane_bounds(pane, ScrollAxis::Vertical).contains(&on_v_thumb));
-        assert!(!overlay_pane_bounds(pane, ScrollAxis::Vertical).contains(&on_h_thumb));
-        assert!(overlay_pane_bounds(pane, ScrollAxis::Vertical).contains(&point(px(50.), px(30.))));
     }
 }

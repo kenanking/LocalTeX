@@ -4,10 +4,11 @@ use gpui::{
     App, AvailableSpace, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, Font, GlobalElementId, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ScrollHandle, SharedString, Size, Style, TextAlign, TextRun, UTF16Selection, Window,
-    WrappedLine, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    SharedString, Size, Style, TextAlign, TextRun, UTF16Selection, Window, WrappedLine, actions,
+    div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
+use super::scroll::ScrollArea;
 use super::text_buffer::TextBuffer;
 use super::theme;
 use crate::prefs::ContentFontSize;
@@ -39,7 +40,7 @@ const UNDO_CAP: usize = 64;
 
 pub struct SourceEditor {
     focus_handle: FocusHandle,
-    pub(super) scroll: ScrollHandle,
+    pub(super) scroll: ScrollArea,
     reveal_cursor: bool,
     buf: TextBuffer,
     last_lines: Vec<(usize, WrappedLine)>,
@@ -56,7 +57,7 @@ impl SourceEditor {
         let m = ContentFontSize::Medium.metrics();
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
-            scroll: ScrollHandle::new(),
+            scroll: ScrollArea::default(),
             reveal_cursor: false,
             buf: TextBuffer::new(),
             last_lines: Vec::new(),
@@ -98,7 +99,7 @@ impl SourceEditor {
         self.buf.marked_range = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
-        self.scroll.set_offset(Point::default());
+        self.scroll.reset();
         self.reveal_cursor = false;
         cx.notify();
     }
@@ -689,13 +690,13 @@ impl Element for FieldElement {
         {
             let input = self.input.read(cx);
             if input.reveal_cursor {
-                let viewport = input.scroll.bounds();
+                let viewport = input.scroll.handle.bounds();
                 let above = viewport.top() + px(4.) - cursor.bounds.top();
                 let below = cursor.bounds.bottom() + px(4.) - viewport.bottom();
                 if above > px(0.) || below > px(0.) {
-                    let mut offset = input.scroll.offset();
+                    let mut offset = input.scroll.handle.offset();
                     offset.y += above.max(px(0.)) - below.max(px(0.));
-                    input.scroll.set_offset(offset);
+                    input.scroll.handle.set_offset(offset);
                     window.request_animation_frame();
                 }
             }

@@ -5,7 +5,7 @@ use gpui::{
 use uuid::Uuid;
 
 use super::super::main_window::MainWindow;
-use super::super::scroll::{ScrollAxis, ScrollbarTone, overlay_scrollbar};
+use super::super::scroll::Bar;
 use super::super::theme;
 use super::super::widgets::IconKind;
 use super::chrome::{hud_pill, orig_action_capsule, orig_hud_disc};
@@ -402,7 +402,7 @@ impl MainWindow {
                     .h(px(FILM_H))
                     .min_w_0()
                     .overflow_x_hidden()
-                    .track_scroll(&self.orig.film)
+                    .track_scroll(&self.orig.film.handle)
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
                         let delta = ev.delta.pixel_delta(window.line_height());
                         let dx: f32 = delta.x.into();
@@ -412,26 +412,19 @@ impl MainWindow {
                         if !pan.is_finite() || pan.abs() < 0.5 {
                             return;
                         }
-                        let max_x: f32 = this.orig.film.max_offset().x.into();
+                        let max_x: f32 = this.orig.film.handle.max_offset().x.into();
                         if !max_x.is_finite() || max_x <= 1.0 {
                             return;
                         }
-                        let x: f32 = this.orig.film.offset().x.into();
-                        let mut off = this.orig.film.offset();
+                        let x: f32 = this.orig.film.handle.offset().x.into();
+                        let mut off = this.orig.film.handle.offset();
                         off.x = px(film_pan_offset(x, pan, max_x));
-                        this.orig.film.set_offset(off);
+                        this.orig.film.handle.set_offset(off);
                         cx.notify();
                     }))
                     .child(row),
             )
-            .child(overlay_scrollbar(
-                "orig-film-thumb",
-                ScrollAxis::Horizontal,
-                &self.orig.film,
-                &self.orig.film_thumb,
-                true,
-                ScrollbarTone::OnDark,
-            ))
+            .child(self.orig.film.overlay(Bar::Film))
     }
 }
 

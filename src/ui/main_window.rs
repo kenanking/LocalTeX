@@ -1,11 +1,11 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
     App, ClipboardItem, Context, CursorStyle, DragMoveEvent, Entity, ExternalPaths, FocusHandle,
-    Focusable, MouseButton, MouseMoveEvent, ScrollHandle, Window, div, point, prelude::*, px, rgb,
+    Focusable, MouseButton, MouseMoveEvent, Window, div, prelude::*, rgb,
 };
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ use super::intake::{
 };
 use super::media::WindowMedia;
 use super::orig_view::{OrigStrip, OrigView};
-use super::scroll::{ScrollThumbDrag, ThumbDragCatcher};
+use super::scroll::{ScrollArea, refresh_preferences};
 use super::search_field::SearchField;
 use super::selectable::PreviewSel;
 use super::settings::{SettingsPane, SettingsTab};
@@ -44,24 +44,18 @@ pub(crate) enum View {
 }
 
 pub(crate) struct PreviewPane {
-    pub(crate) vscroll: ScrollHandle,
-    hscrolls: HashMap<String, ScrollHandle>,
+    pub(crate) vscroll: ScrollArea,
+    nested: HashMap<String, ScrollArea>,
     pub(crate) sel: Rc<RefCell<PreviewSel>>,
-    pub(crate) thumb: Rc<RefCell<Option<ScrollThumbDrag>>>,
-    pub(crate) hover: bool,
-    pub(crate) hscroll_hover: Rc<RefCell<HashSet<String>>>,
     doc: Option<Uuid>,
 }
 
 impl PreviewPane {
     fn new() -> Self {
         Self {
-            vscroll: ScrollHandle::new(),
-            hscrolls: HashMap::new(),
+            vscroll: ScrollArea::default(),
+            nested: HashMap::new(),
             sel: Rc::new(RefCell::new(PreviewSel::default())),
-            thumb: Rc::new(RefCell::new(None)),
-            hover: false,
-            hscroll_hover: Rc::new(RefCell::new(HashSet::new())),
             doc: None,
         }
     }
@@ -70,17 +64,14 @@ impl PreviewPane {
         if self.doc == Some(doc_id) {
             return;
         }
-        self.vscroll.set_offset(point(px(0.), px(0.)));
-        self.hscrolls.clear();
-        self.thumb.borrow_mut().take();
-        self.hover = false;
-        self.hscroll_hover.borrow_mut().clear();
+        self.vscroll.reset();
+        self.nested.clear();
         self.doc = Some(doc_id);
         self.sel.borrow_mut().clear();
     }
 
-    pub(crate) fn hscroll_handle(&mut self, key: &str) -> ScrollHandle {
-        self.hscrolls.entry(key.to_string()).or_default().clone()
+    pub(crate) fn nested_scroll(&mut self, key: String) -> ScrollArea {
+        self.nested.entry(key).or_default().clone()
     }
 }
 
@@ -111,6 +102,14 @@ pub struct MainWindow {
 
 impl MainWindow {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        refresh_preferences(cx);
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                refresh_preferences(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         let focus = cx.focus_handle();
         let snip_list_focus = cx.focus_handle().tab_stop(true);
         let orig_focus = cx.focus_handle();
@@ -165,6 +164,7 @@ impl MainWindow {
         let pinned = state.read(cx).prefs.sidebar_pinned_collapsed;
         let history = HistoryPane::new(win_w, pinned);
         cx.observe_window_bounds(window, |this, window, cx| {
+            refresh_preferences(cx);
             let scale = window.scale_factor();
             if (scale - this.media.last_scale).abs() > f32::EPSILON {
                 this.media.last_scale = scale;
@@ -755,7 +755,7 @@ impl gpui::Render for MainWindow {
                 && self.preview.doc != Some(id)
                 && state.visible_ids().first() == Some(&id)
             {
-                self.history.scroll_base().set_offset(point(px(0.), px(0.)));
+                self.history.area.reset();
             }
             let (status_kind, status_label) = self
                 .intake
@@ -934,15 +934,6 @@ impl gpui::Render for MainWindow {
             .size_full()
             .bg(rgb(theme::BG))
             .text_color(rgb(theme::TEXT))
-            .child(ThumbDragCatcher::new(
-                [
-                    self.preview.thumb.clone(),
-                    self.settings.read(cx).scroll_thumb(),
-                    self.history.thumb.clone(),
-                    self.orig.film_thumb.clone(),
-                ],
-                cx.entity_id(),
-            ))
             .child(WindowDragCatcher { view: cx.entity() })
             .child(self.render_topbar(capturing, has_selected, can_open_docx, window, cx))
             .child(

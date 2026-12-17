@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::main_window::MainWindow;
-use super::scroll::{ScrollChrome, h_scroll_pane, hscroll_should_center};
+use super::scroll::{Bar, h_scroll_pane, hscroll_should_center};
 use super::selectable::{PreviewSel, selectable_run, selectable_text};
 use super::theme;
 use super::widgets::btn;
@@ -280,18 +280,14 @@ impl MainWindow {
                 cx,
             ),
             PreviewBlock::Table(layout) => {
-                let handle = self.preview.hscroll_handle(&format!("tbl-{i}"));
+                let handle = self.preview.nested_scroll(format!("tbl-{i}"));
                 let table_el = self.render_table_preview(i, layout, font, cx);
                 let table = h_scroll_pane(
                     format!("tbl-{i}"),
-                    ScrollChrome {
-                        handle: &handle,
-                        drag: &self.preview.thumb,
-                        hover: &self.preview.hscroll_hover,
-                        view,
-                    },
-                    layout.width,
-                    layout.height,
+                    handle,
+                    Bar::Table,
+                    view,
+                    (layout.width, layout.height),
                     false,
                     table_el,
                 );
@@ -331,7 +327,7 @@ impl MainWindow {
     }
 
     fn render_source_failure(
-        &self,
+        &mut self,
         id: String,
         source: String,
         error: Option<String>,
@@ -434,7 +430,9 @@ impl MainWindow {
             )
             .when(current, |d| {
                 d.children(error.map(|error| {
+                    let scroll = self.preview.nested_scroll(format!("{id}-error"));
                     div()
+                        .relative()
                         .w_full()
                         .min_w_0()
                         .pl_3()
@@ -446,7 +444,9 @@ impl MainWindow {
                                 .w_full()
                                 .min_w_0()
                                 .max_h(px(108.))
+                                .pr(px(16.))
                                 .overflow_y_scroll()
+                                .track_scroll(&scroll.handle)
                                 .font_family(theme::SOURCE_FONT)
                                 .text_size(px(m.caption))
                                 .line_height(px(m.table_line))
@@ -457,6 +457,7 @@ impl MainWindow {
                                     self.preview.sel.clone(),
                                 )),
                         )
+                        .child(scroll.overlay(Bar::Right(16.)))
                 }))
             })
             .into_any_element()
@@ -471,7 +472,7 @@ impl MainWindow {
         cx: &mut App,
     ) -> AnyElement {
         let PreviewRenderContext { view, pane_w, font } = render;
-        let handle = self.preview.hscroll_handle(&format!("d-{i}"));
+        let handle = self.preview.nested_scroll(format!("d-{i}"));
         let tag_w = eqno.map(Eqno::width).unwrap_or(0.0);
         let trailing = eqno.is_some() && eqno_should_trail(math.width, tag_w, pane_w);
 
@@ -495,14 +496,10 @@ impl MainWindow {
                 .py_3()
                 .child(h_scroll_pane(
                     format!("d-{i}"),
-                    ScrollChrome {
-                        handle: &handle,
-                        drag: &self.preview.thumb,
-                        hover: &self.preview.hscroll_hover,
-                        view,
-                    },
-                    content_w,
-                    content_h,
+                    handle,
+                    Bar::Formula,
+                    view,
+                    (content_w, content_h),
                     hscroll_should_center(content_w, pane_w),
                     row,
                 ))
@@ -513,14 +510,10 @@ impl MainWindow {
             let img = self.math_img(math, cx);
             h_scroll_pane(
                 format!("d-{i}"),
-                ScrollChrome {
-                    handle: &handle,
-                    drag: &self.preview.thumb,
-                    hover: &self.preview.hscroll_hover,
-                    view,
-                },
-                math.width,
-                math.height,
+                handle,
+                Bar::Formula,
+                view,
+                (math.width, math.height),
                 hscroll_should_center(math.width, pane_w),
                 img,
             )

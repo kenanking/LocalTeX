@@ -9,9 +9,7 @@ use super::orig_view::{
     OrigStripFrame, clamp_strip_h, max_strip_h, source_done_disc, source_hud_bar, source_hud_disc,
     source_hud_sep,
 };
-use super::scroll::{
-    ScrollAxis, ScrollbarTone, overlay_chrome_hovered, overlay_pointer_in_pane, overlay_scrollbar,
-};
+use super::scroll::Bar;
 use super::theme;
 use super::widgets::{IconKind, btn, copy_chip, kbd_chip, ocr_meta_bar};
 use super::window_drag::WindowDrag;
@@ -230,20 +228,6 @@ impl MainWindow {
                     .border_color(rgb(theme::BORDER))
                     .bg(rgb(theme::BG_RAISED))
                     .overflow_hidden()
-                    .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
-                        let next = overlay_chrome_hovered(
-                            *hovered,
-                            overlay_pointer_in_pane(
-                                &this.preview.vscroll,
-                                ScrollAxis::Vertical,
-                                window.mouse_position(),
-                            ),
-                        );
-                        if this.preview.hover != next {
-                            this.preview.hover = next;
-                            cx.notify();
-                        }
-                    }))
                     .child(
                         div()
                             .id("preview-scroll")
@@ -255,7 +239,7 @@ impl MainWindow {
                             .flex()
                             .flex_col()
                             .items_center()
-                            .track_scroll(&self.preview.vscroll)
+                            .track_scroll(&self.preview.vscroll.handle)
                             .capture_any_mouse_down({
                                 let sel = self.preview.sel.clone();
                                 let view = cx.entity_id();
@@ -271,29 +255,9 @@ impl MainWindow {
                                     cx.notify(view);
                                 }
                             })
-                            .on_scroll({
-                                let view = cx.entity_id();
-                                move |_, _, cx| {
-                                    cx.notify(view);
-                                }
-                            })
                             .child(preview),
                     )
-                    .child(overlay_scrollbar(
-                        "y-scroll-thumb",
-                        ScrollAxis::Vertical,
-                        &self.preview.vscroll,
-                        &self.preview.thumb,
-                        self.preview.hover
-                            || !self.preview.hscroll_hover.borrow().is_empty()
-                            || self
-                                .preview
-                                .thumb
-                                .borrow()
-                                .as_ref()
-                                .is_some_and(|d| d.vertical),
-                        ScrollbarTone::Subtle,
-                    ))
+                    .child(self.preview.vscroll.overlay(Bar::Right(pad_x)))
                     .when(updating, |d| {
                         d.child(
                             div()
@@ -350,7 +314,14 @@ impl MainWindow {
         let can_redo = editor.can_redo();
         let focused = editor.focus_handle(cx).is_focused(window);
         let stacked = side_w.is_none();
+        let pad_x = if side_w.is_some_and(|w| w >= 240.) {
+            16.
+        } else {
+            8.
+        };
+        let scroll = editor.scroll.clone();
         div()
+            .relative()
             .id("source-panel")
             .flex()
             .min_w_0()
@@ -374,14 +345,10 @@ impl MainWindow {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .px(px(if side_w.is_some_and(|w| w >= 240.) {
-                        16.
-                    } else {
-                        8.
-                    }))
+                    .px(px(pad_x))
                     .py(px(if copy_wrapped { 4. } else { 8. }))
                     .overflow_y_scroll()
-                    .track_scroll(&self.source_panel.editor.read(cx).scroll)
+                    .track_scroll(&scroll.handle)
                     .flex()
                     .flex_col()
                     .items_center()
@@ -393,6 +360,7 @@ impl MainWindow {
                             .child(self.source_panel.editor.clone()),
                     ),
             )
+            .child(scroll.overlay(Bar::Right(pad_x)))
             .child(
                 div()
                     .flex_none()

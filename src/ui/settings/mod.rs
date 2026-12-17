@@ -1,12 +1,6 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, Window, div, prelude::*, px, rgb};
 
-use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, ScrollHandle, Window, div, point, prelude::*,
-    px, rgb,
-};
-
-use super::scroll::{ScrollAxis, ScrollThumbDrag, ScrollbarTone, overlay_scrollbar};
+use super::scroll::{Bar, ScrollArea};
 use super::theme;
 use super::widgets::{pill_tab, segmented, setting_row, switch};
 use crate::i18n::{self, UiLang, t};
@@ -64,8 +58,7 @@ pub struct SettingsPane {
     language_index: usize,
     language_focus: FocusHandle,
     listen: Option<ShortcutId>,
-    scroll: ScrollHandle,
-    thumb: Rc<RefCell<Option<ScrollThumbDrag>>>,
+    scroll: ScrollArea,
     sysmon: crate::sysmon::SysMon,
     sys_snap: crate::sysmon::SysSnapshot,
     sysmon_on: bool,
@@ -86,8 +79,7 @@ impl SettingsPane {
             language_index: 0,
             language_focus: cx.focus_handle().tab_index(0),
             listen: None,
-            scroll: ScrollHandle::new(),
-            thumb: Rc::new(RefCell::new(None)),
+            scroll: ScrollArea::default(),
             sysmon: crate::sysmon::SysMon::new(),
             sys_snap: crate::sysmon::SysSnapshot::default(),
             sysmon_on: false,
@@ -142,8 +134,7 @@ impl SettingsPane {
     }
 
     pub fn reset_scroll(&mut self) {
-        self.scroll.set_offset(point(px(0.), px(0.)));
-        self.thumb.borrow_mut().take();
+        self.scroll.reset();
     }
 
     pub(super) fn select_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
@@ -152,10 +143,6 @@ impl SettingsPane {
         self.set_listen(None);
         self.reset_scroll();
         cx.notify();
-    }
-
-    pub(crate) fn scroll_thumb(&self) -> Rc<RefCell<Option<ScrollThumbDrag>>> {
-        Rc::clone(&self.thumb)
     }
 
     fn kick_sysmon(&mut self, cx: &mut Context<Self>) {
@@ -309,8 +296,8 @@ impl SettingsPane {
                     .child(tabs_row),
             )
             .child({
-                let view = entity.entity_id();
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
@@ -324,8 +311,7 @@ impl SettingsPane {
                             .min_w_0()
                             .h_full()
                             .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .on_scroll(move |_, _, cx| cx.notify(view))
+                            .track_scroll(&self.scroll.handle)
                             .flex()
                             .flex_col()
                             .items_center()
@@ -386,16 +372,7 @@ impl SettingsPane {
                                     }),
                             ),
                     )
-                    .child(div().relative().w(px(12.)).h_full().flex_shrink_0().child(
-                        overlay_scrollbar(
-                            "settings-y-scroll",
-                            ScrollAxis::Vertical,
-                            &self.scroll,
-                            &self.thumb,
-                            true,
-                            ScrollbarTone::Default,
-                        ),
-                    ))
+                    .child(self.scroll.overlay(Bar::Right(16.)))
             })
     }
 }

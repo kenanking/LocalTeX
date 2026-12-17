@@ -44,14 +44,6 @@ pub fn row_hover() -> Rgba {
     c
 }
 
-pub fn scrollbar_thumb() -> Rgba {
-    rgb(0x9ca3af)
-}
-
-pub fn scrollbar_thumb_subtle() -> Rgba {
-    rgb(0xd4d4d8)
-}
-
 /// Translucent gallery scrim (~0.38).
 pub fn overlay_scrim() -> Rgba {
     rgba(0x16161c61)
@@ -76,10 +68,6 @@ pub fn nav_disc() -> Rgba {
 
 pub fn film_selected_ring() -> Rgba {
     rgba(0xffffffe6)
-}
-
-pub fn film_scroll_thumb() -> Rgba {
-    rgba(0xffffff66)
 }
 
 pub fn status_color(kind: StatusKind) -> Rgba {

@@ -1,21 +1,16 @@
-use std::cell::RefCell;
 use std::ops::Range;
-use std::rc::Rc;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Local};
 use gpui::{
-    App, Context, CursorStyle, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
-    UniformListScrollHandle, Window, div, img, prelude::*, px, rgb, uniform_list,
+    App, Context, CursorStyle, MouseButton, MouseDownEvent, SharedString, UniformListScrollHandle,
+    Window, div, img, prelude::*, px, rgb, uniform_list,
 };
 use uuid::Uuid;
 
 use super::detail::{DETAIL_GUTTERS, MIN_SPLIT_W};
 use super::main_window::MainWindow;
-use super::scroll::{
-    ScrollAxis, ScrollThumbDrag, ScrollbarTone, overlay_chrome_hovered, overlay_pointer_in_pane,
-    overlay_scrollbar,
-};
+use super::scroll::{Bar, ScrollArea};
 use super::theme;
 use super::widgets::{
     IconBtnSize, IconKind, Tooltip, ghost_btn, icon_btn_sized, missing_image_slot, section_label,
@@ -105,22 +100,18 @@ impl SidebarFold {
 pub(crate) struct HistoryPane {
     pub fold: SidebarFold,
     pub scroll: UniformListScrollHandle,
-    pub thumb: Rc<RefCell<Option<ScrollThumbDrag>>>,
-    pub hover: bool,
+    pub area: ScrollArea,
 }
 
 impl HistoryPane {
     pub fn new(win_w: f32, pinned: bool) -> Self {
+        let scroll = UniformListScrollHandle::new();
+        let area = ScrollArea::with_handle(scroll.0.borrow().base_handle.clone());
         Self {
             fold: SidebarFold::seed(win_w, pinned),
-            scroll: UniformListScrollHandle::new(),
-            thumb: Rc::new(RefCell::new(None)),
-            hover: false,
+            scroll,
+            area,
         }
-    }
-
-    pub fn scroll_base(&self) -> ScrollHandle {
-        self.scroll.0.borrow().base_handle.clone()
     }
 }
 
@@ -230,6 +221,7 @@ impl MainWindow {
             ))));
         }
 
+        let lane = if collapsed { 6. } else { 8. };
         let has_rows = !ids.is_empty();
         let rows = if ids.is_empty() {
             div()
@@ -317,20 +309,12 @@ impl MainWindow {
                 },
             )
             .track_scroll(&scroll)
+            .pr(px(lane))
             .h_full()
             .into_any_element()
         };
 
-        let view = cx.entity_id();
-        let thumb_visible = self.history.hover
-            || self
-                .history
-                .thumb
-                .borrow()
-                .as_ref()
-                .is_some_and(|d| d.vertical);
-        let scroll_base = self.history.scroll_base();
-        let mut wrap = div()
+        let wrap = div()
             .id("history-rows-wrap")
             .relative()
             .flex_1()
@@ -338,37 +322,12 @@ impl MainWindow {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .px(px(if collapsed { 6. } else { 8. }))
+            .pl(px(lane))
             .pb(px(if collapsed { 4. } else { 8. }))
-            .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
-                let next = overlay_chrome_hovered(
-                    *hovered,
-                    overlay_pointer_in_pane(
-                        &this.history.scroll_base(),
-                        ScrollAxis::Vertical,
-                        window.mouse_position(),
-                    ),
-                );
-                if this.history.hover != next {
-                    this.history.hover = next;
-                    cx.notify();
-                }
-            }))
-            .on_scroll(move |_, _, cx| {
-                cx.notify(view);
-            })
-            .child(rows);
-
-        if has_rows {
-            wrap = wrap.child(overlay_scrollbar(
-                "history-scroll-thumb",
-                ScrollAxis::Vertical,
-                &scroll_base,
-                &self.history.thumb,
-                thumb_visible,
-                ScrollbarTone::Subtle,
-            ));
-        }
+            .child(rows)
+            .when(has_rows, |d| {
+                d.child(self.history.area.overlay(Bar::Right(lane)))
+            });
 
         list = list.child(wrap);
 
@@ -381,7 +340,7 @@ impl MainWindow {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right(px(-4.))
+                    .right(px(-8.))
                     .w(px(8.))
                     .cursor(CursorStyle::ResizeLeftRight)
                     .on_mouse_down(
