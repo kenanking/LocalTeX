@@ -279,18 +279,16 @@ pub struct RecognizeOut {
 }
 
 impl InkTex {
-    pub fn load(models_dir: &Path, intra_threads: usize, spinning: bool) -> Result<Self> {
+    pub fn load(models_dir: &Path, intra_threads: usize) -> Result<Self> {
         let encoder = super::build_session(
             &models_dir.join(ENCODER_ONNX),
             intra_threads,
-            spinning,
-            super::SessionKind::Standard,
+            super::SessionKind::Handwriting,
         )?;
         let decoder = super::build_session(
             &models_dir.join(DECODER_ONNX),
             intra_threads,
-            spinning,
-            super::SessionKind::Standard,
+            super::SessionKind::Handwriting,
         )?;
         let pack_metadata = super::inspect_onnx_pack(&[
             (&encoder, "inktex_encoder"),

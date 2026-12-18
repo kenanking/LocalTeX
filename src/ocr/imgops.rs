@@ -2,7 +2,7 @@
 //! and formula margin cropping.
 
 use anyhow::{Result, anyhow};
-use fast_image_resize::images::Image as FirImage;
+use fast_image_resize::images::{Image as FirImage, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 
 #[derive(Clone, Debug)]
@@ -87,7 +87,7 @@ pub fn resize(img: &RgbImg, w: u32, h: u32, filter: FilterType) -> Result<RgbImg
     if img.w == w && img.h == h {
         return Ok(img.clone());
     }
-    let src = FirImage::from_vec_u8(img.w, img.h, img.data.clone(), PixelType::U8x3)
+    let src = ImageRef::new(img.w, img.h, &img.data, PixelType::U8x3)
         .map_err(|e| anyhow!("fir src: {}", e))?;
     let mut dst = FirImage::new(w, h, PixelType::U8x3);
     let mut resizer = Resizer::new();
@@ -126,14 +126,16 @@ pub fn crop(img: &RgbImg, x1: f32, y1: f32, x2: f32, y2: f32) -> Option<RgbImg> 
     Some(RgbImg { w, h, data: out })
 }
 
-/// Paste src onto dst at (x, y); both must fit.
-pub(super) fn paste(dst: &mut RgbImg, src: &RgbImg, x: u32, y: u32) {
+pub(super) fn centered(src: &RgbImg, w: u32, h: u32) -> RgbImg {
+    let mut dst = RgbImg::blank(w, h, 255);
+    let (x, y) = ((w - src.w) / 2, (h - src.h) / 2);
     for row in 0..src.h {
         let so = (row * src.w * 3) as usize;
         let doff = (((y + row) * dst.w + x) * 3) as usize;
         dst.data[doff..doff + (src.w * 3) as usize]
             .copy_from_slice(&src.data[so..so + (src.w * 3) as usize]);
     }
+    dst
 }
 
 pub fn pad_to_unirec_height_128(img: &RgbImg) -> RgbImg {
@@ -143,9 +145,7 @@ pub fn pad_to_unirec_height_128(img: &RgbImg) -> RgbImg {
     if target_h <= img.h {
         return img.clone();
     }
-    let mut canvas = RgbImg::blank(img.w, target_h, 255);
-    paste(&mut canvas, img, 0, (target_h - img.h) / 2);
-    canvas
+    centered(img, img.w, target_h)
 }
 
 /// utils.py crop_margin: crop to bounding box of dark-ish pixels after
@@ -199,6 +199,15 @@ pub fn crop_margin(img: &RgbImg) -> RgbImg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centering_puts_odd_padding_on_the_right_and_bottom() {
+        let ink = RgbImg::blank(2, 1, 0);
+        let view = centered(&ink, 5, 4);
+        let mut expected = vec![255; 5 * 4 * 3];
+        expected[18..24].fill(0);
+        assert_eq!(view.data, expected);
+    }
 
     #[test]
     fn blank_background_ignores_gradients_frames_and_isolated_noise() {

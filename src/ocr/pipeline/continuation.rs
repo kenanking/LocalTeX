@@ -123,11 +123,10 @@ impl Pipeline {
                     continue;
                 };
                 let crop = imgops::crop_margin(&crop);
-                let mut view = RgbImg::blank(crop.w + 28, crop.h + 16, 255);
-                imgops::paste(&mut view, &crop, 14, 8);
-                let check = self.unirec.recognize(&view, false)?;
+                let view = imgops::centered(&crop, crop.w + 28, crop.h + 16);
+                let check = self.unirec.recognize(&view, DecodeMode::Plain)?;
                 timing.add(&check);
-                if !check.complete || !confirms(&check.text, &joint, &suffix) {
+                if check.end != DecodeEnd::Eos || !confirms(&check.text, &joint, &suffix) {
                     continue;
                 }
             }

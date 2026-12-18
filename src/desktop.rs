@@ -256,7 +256,7 @@ pub fn read_clipboard_image() -> Option<image::RgbaImage> {
 #[cfg(any(test, target_os = "windows"))]
 pub fn decode_clipboard_image(bytes: Vec<u8>) -> anyhow::Result<image::RgbaImage> {
     match image::load_from_memory(&bytes) {
-        Ok(img) => Ok(img.to_rgba8()),
+        Ok(img) => Ok(img.into_rgba8()),
         Err(_) => crate::imgutil::decode_dib(&bytes),
     }
 }

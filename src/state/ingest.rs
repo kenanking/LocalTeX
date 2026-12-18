@@ -160,7 +160,7 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let decoded = cx
                 .background_spawn(async move {
-                    image::open(&path).map(|d| crate::imgutil::cap_megapixels(d.to_rgba8()))
+                    image::open(&path).map(|d| crate::imgutil::cap_megapixels(d.into_rgba8()))
                 })
                 .await;
             if let Err(err) = this.update(cx, |this, cx| {

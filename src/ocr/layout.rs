@@ -5,7 +5,7 @@
 
 use anyhow::{Result, anyhow};
 use fast_image_resize::FilterType;
-use ort::session::Session;
+use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
 
 use super::imgops::{self, RgbImg};
@@ -257,7 +257,12 @@ fn detect_at_size(
     }
 
     let image_t = Tensor::from_array((vec![1i64, 3, target_h as i64, target_w as i64], blob))?;
-    let outputs = session.run(ort::inputs! { "image" => image_t })?;
+    let mut options = RunOptions::new()?;
+    // Release layout scratch space before encoding large pages. Keep it hot for small snips.
+    if cfg!(target_os = "linux") && image.w.saturating_mul(image.h) >= 512 * 1024 {
+        options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
+    }
+    let outputs = session.run_with_options(ort::inputs! { "image" => image_t }, &options)?;
     let mut boxes = {
         let (logits_shape, logits) = outputs["logits"].try_extract_tensor::<f32>()?;
         let (boxes_shape, raw_boxes) = outputs["pred_boxes"].try_extract_tensor::<f32>()?;

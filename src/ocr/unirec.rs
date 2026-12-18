@@ -11,7 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 use fast_image_resize::FilterType;
-use ort::session::{Session, SessionInputValue};
+use ort::session::{IoBinding, OutputSelector, RunOptions, Session, SessionInputValue};
 use ort::value::{DynValue, Tensor};
 
 use super::imgops::{self, RgbImg};
@@ -22,7 +22,9 @@ type KvCache = Vec<(DynValue, DynValue)>;
 const BOS: i64 = 0;
 const EOS: i64 = 2;
 const PAD: i64 = 1;
-const MAX_LEN: usize = 2048;
+pub(super) const MAX_LEN: usize = 2048;
+pub(super) const RETRY_LEN: usize = 512;
+const SHORT_LEN: usize = 128;
 
 // ---------------------------------------------------------------------------
 // Tokenizer (decode-only; mirrors SimpleTokenizer + clean_special_tokens)
@@ -77,6 +79,59 @@ impl Tokenizer {
             }
         }
         text
+    }
+
+    fn repeated_suffix(&self, ids: &[i64]) -> Option<usize> {
+        let display = || {
+            clean_special_tokens(&self.decode(ids))
+                .trim_start()
+                .starts_with(r"\[")
+        };
+        let tail = ids.last_chunk::<48>()?;
+        if tail[2..] == tail[..tail.len() - 2] {
+            // A TeX space can be one token or a backslash followed by a space.
+            let unit = if tail[0] == tail[1] {
+                &tail[..1]
+            } else {
+                &tail[..2]
+            };
+            let token = self.decode(unit);
+            if token == "<|unk|>" {
+                // Unknown tokens disappear on cleanup. Do not cut real repeated rows.
+                let prefix = clean_special_tokens(&self.decode(&ids[..ids.len() - tail.len()]));
+                return (prefix.trim_start().starts_with("<table") && !prefix.contains("</table>"))
+                    .then_some(tail.len());
+            }
+            if matches!(
+                token.as_str(),
+                r"\!" | r"\," | r"\;" | r"\:" | r"\quad" | r"\qquad" | r"\ " | r"\Ġ"
+            ) {
+                return display().then_some(tail.len());
+            }
+        }
+        // Keep long numbers and repeated matrix cells. For other math require
+        // at least 16 identical periods and at least 192 tokens.
+        if ids.len() < 192 || !ids.len().is_multiple_of(32) {
+            return None;
+        }
+        let tail = (1..=24).find_map(|p| {
+            let len = (16 * p).max(192);
+            let mut start = ids.len().checked_sub(len)?;
+            if ids[start + p..] != ids[start..ids.len() - p] {
+                return None;
+            }
+            // Checks are 32 tokens apart. Remove whole copies left before the window.
+            while start >= p && ids[start - p..start] == ids[start..start + p] {
+                start -= p;
+            }
+            Some(&ids[start..])
+        })?;
+        let s = self.decode(tail);
+        (s.contains(['\\', '=', ':', '_', '^', '{', '|'])
+            && !s.contains('&')
+            && !s.contains(r"\\")
+            && display())
+        .then_some(tail.len())
     }
 }
 
@@ -157,6 +212,11 @@ struct Fork<'a> {
     seconds: f64,
 }
 
+struct KvBuffers {
+    capacity: usize,
+    binding: IoBinding,
+}
+
 struct DecodeStep {
     next: i64,
     past: KvCache,
@@ -166,9 +226,26 @@ struct DecodeStep {
     names: Vec<Proposal>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DecodeMode {
+    Plain,
+    Inline,
+    TableProbe,
+    Short,
+    Retry,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum DecodeEnd {
+    Eos,
+    Limit,
+    Repeated,
+    Matrix,
+}
+
 pub(super) struct RecognizeOut {
     pub text: String,
-    pub complete: bool,
+    pub end: DecodeEnd,
     pub encode_s: f64,
     pub decode_s: f64,
     pub decode_steps: usize,
@@ -199,7 +276,7 @@ impl UniRec {
                     num_layers = num_layers.max(idx + 1);
                 }
                 if let ort::value::ValueType::Tensor { shape, .. } = inp.dtype() {
-                    // past_key: [batch, heads, dim, past]
+                    // past_key: [batch, heads, past, dim]
                     if shape.len() == 4 && shape[1] > 0 {
                         num_heads = shape[1] as usize;
                     }
@@ -282,10 +359,24 @@ impl UniRec {
     fn encode(&mut self, img: &RgbImg) -> Result<(EncodedImage, f64)> {
         let t0 = std::time::Instant::now();
         let (shape, blob) = preprocess_crop(img)?;
+        let mut selector = OutputSelector::no_default().with("cross_k").with("cross_v");
+        let mut options = RunOptions::new()?;
+        if cfg!(target_os = "linux") {
+            // UniRec downsamples each aligned axis by 32. Allocate the two
+            // live outputs separately so they don't pin encoder scratch space.
+            let seq = (shape[2] as usize / 32) * (shape[3] as usize / 32);
+            let dims = [self.num_layers, 1, self.num_heads, seq, self.head_dim];
+            let cpu = ort::memory::Allocator::default();
+            for name in ["cross_k", "cross_v"] {
+                selector = selector.preallocate(name, Tensor::<f32>::new(&cpu, dims)?);
+            }
+            options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
+        }
+        let options = options.with_outputs(selector);
         let pixel_values = Tensor::from_array((shape, blob))?;
         let mut outputs = self
             .encoder
-            .run(ort::inputs! { "pixel_values" => pixel_values })?;
+            .run_with_options(ort::inputs! { "pixel_values" => pixel_values }, &options)?;
         let cross_k = outputs
             .remove("cross_k")
             .ok_or_else(|| anyhow!("encoder missing cross_k output"))?;
@@ -348,42 +439,84 @@ impl UniRec {
         Ok((enc, t0.elapsed().as_secs_f64()))
     }
 
+    fn empty_cache(&self) -> Result<KvCache> {
+        let shape = [1, self.num_heads, 0, self.head_dim];
+        let empty = || Tensor::from_array((shape, Vec::<f32>::new())).map(Tensor::into_dyn);
+        (0..self.num_layers)
+            .map(|_| Ok((empty()?, empty()?)))
+            .collect()
+    }
+
+    fn kv_buffers(&self, enc: &EncodedImage, past: &KvCache, len: usize) -> Result<KvBuffers> {
+        let capacity = (len + 1).next_power_of_two();
+        let live = len * self.head_dim;
+        let mut binding = self.decoder.create_binding()?;
+        let cpu = ort::memory::Allocator::default();
+        binding.bind_output_to_device("logits", cpu.memory_info())?;
+        for (i, names) in self.layer_names.iter().enumerate() {
+            binding.bind_input(&names.cross_kt, &enc.cross_kt[i])?;
+            binding.bind_input(&names.cross_v, &enc.cross_v[i])?;
+            for (input, output, tensor) in [
+                (&names.past_key, &names.present_key, &past[i].0),
+                (&names.past_value, &names.present_value, &past[i].1),
+            ] {
+                // Keep each head's live prefix. GQA appends to the same tensor
+                // when its past and present point to the same storage.
+                let shape = [1, self.num_heads, capacity, self.head_dim];
+                let mut cache = Tensor::<f32>::new(&cpu, shape)?;
+                let (_, src) = tensor.try_extract_tensor::<f32>()?;
+                let (_, dst) = cache.extract_tensor_mut();
+                for (from, to) in src
+                    .chunks_exact(src.len() / self.num_heads)
+                    .zip(dst.chunks_exact_mut(capacity * self.head_dim))
+                {
+                    to[..live].copy_from_slice(&from[..live]);
+                    to[live..].fill(0.0);
+                }
+                binding.bind_input(input, &cache)?;
+                binding.bind_output(output, cache)?;
+            }
+        }
+        Ok(KvBuffers { capacity, binding })
+    }
+
     fn decode_step(
         &mut self,
         token: i64,
         past_len: usize,
         enc: &EncodedImage,
         past: &[(DynValue, DynValue)],
+        buffers: Option<&mut KvBuffers>,
     ) -> Result<DecodeStep> {
-        let input_ids = Tensor::from_array((vec![1i64, 1], vec![token]))?;
-        let position_ids = Tensor::from_array((vec![1i64, 1], vec![PAD + 1 + past_len as i64]))?;
+        let input_ids = Tensor::from_array(([1, 1], vec![token]))?;
+        let position_ids = Tensor::from_array(([1, 1], vec![PAD + 1 + past_len as i64]))?;
 
-        let mut inputs: Vec<(Cow<'_, str>, SessionInputValue<'_>)> = ort::inputs! {
-            "input_ids" => input_ids,
-            "position_ids" => position_ids,
-        };
-        for (i, names) in self.layer_names.iter().enumerate() {
-            inputs.push((
-                Cow::Borrowed(names.cross_kt.as_str()),
-                (&enc.cross_kt[i]).into(),
-            ));
-            inputs.push((
-                Cow::Borrowed(names.cross_v.as_str()),
-                (&enc.cross_v[i]).into(),
-            ));
-        }
-        for ((k, v), names) in past.iter().zip(&self.layer_names) {
-            inputs.push((Cow::Borrowed(names.past_key.as_str()), k.into()));
-            inputs.push((Cow::Borrowed(names.past_value.as_str()), v.into()));
-        }
-        // s = 1 decode step: last-key index = past, total = past + 1.
-        let seqlens_k = Tensor::from_array((vec![1i64], vec![past_len as i32]))?;
-        let total_seq_len = Tensor::from_array((vec![1i64], vec![past_len as i32 + 1]))?;
-        inputs.push((Cow::from("seqlens_k"), seqlens_k.into()));
-        inputs.push((Cow::from("total_seq_len"), total_seq_len.into()));
-
+        let seqlens_k = Tensor::from_array(([1], vec![past_len as i32]))?;
+        let total_seq_len = Tensor::from_array(([1], vec![past_len as i32 + 1]))?;
         let t0 = std::time::Instant::now();
-        let mut outputs = self.decoder.run(inputs)?;
+        let mut outputs = if let Some(b) = buffers {
+            let io = &mut b.binding;
+            io.bind_input("input_ids", &input_ids)?;
+            io.bind_input("position_ids", &position_ids)?;
+            io.bind_input("seqlens_k", &seqlens_k)?;
+            io.bind_input("total_seq_len", &total_seq_len)?;
+            self.decoder.run_binding(io)?
+        } else {
+            let mut inputs: Vec<(Cow<'_, str>, SessionInputValue<'_>)> = ort::inputs! {
+                "input_ids" => input_ids,
+                "position_ids" => position_ids,
+                "seqlens_k" => seqlens_k,
+                "total_seq_len" => total_seq_len,
+            };
+            inputs.reserve(4 * self.num_layers);
+            for (i, names) in self.layer_names.iter().enumerate() {
+                inputs.push((Cow::Borrowed(&names.cross_kt), (&enc.cross_kt[i]).into()));
+                inputs.push((Cow::Borrowed(&names.cross_v), (&enc.cross_v[i]).into()));
+                inputs.push((Cow::Borrowed(&names.past_key), (&past[i].0).into()));
+                inputs.push((Cow::Borrowed(&names.past_value), (&past[i].1).into()));
+            }
+            self.decoder.run(inputs)?
+        };
         let step_s = t0.elapsed().as_secs_f64();
 
         let (next, p_top1, alternate, choices) = {
@@ -441,26 +574,16 @@ impl UniRec {
         })
     }
 
-    pub(super) fn recognize(&mut self, img: &RgbImg, inline: bool) -> Result<RecognizeOut> {
-        self.generate(img, inline, MAX_LEN)
-    }
-
-    pub(super) fn short_candidate(&mut self, img: &RgbImg) -> Result<RecognizeOut> {
-        self.generate(img, false, 128)
-    }
-
-    fn generate(&mut self, img: &RgbImg, inline: bool, limit: usize) -> Result<RecognizeOut> {
+    pub(super) fn recognize(&mut self, img: &RgbImg, mode: DecodeMode) -> Result<RecognizeOut> {
+        let limit = match mode {
+            DecodeMode::Short => SHORT_LEN,
+            DecodeMode::Retry => RETRY_LEN,
+            _ => MAX_LEN,
+        };
         let (enc, encode_s) = self.encode(img)?;
 
-        let mut past: Vec<(DynValue, DynValue)> = Vec::with_capacity(self.num_layers);
-        for _ in 0..self.num_layers {
-            let empty: Vec<f32> = Vec::new();
-            let (h, d) = (self.num_heads as i64, self.head_dim as i64);
-            // GQA past_key / past_value: [1, heads, 0, dim].
-            let k: DynValue = Tensor::from_array((vec![1i64, h, 0, d], empty.clone()))?.into();
-            let v: DynValue = Tensor::from_array((vec![1i64, h, 0, d], empty))?.into();
-            past.push((k, v));
-        }
+        let mut past = self.empty_cache()?;
+        let mut buffers: Option<KvBuffers> = None;
 
         let mut generated: Vec<i64> = vec![BOS];
         let mut decode_s = 0.0f64;
@@ -469,10 +592,16 @@ impl UniRec {
         let mut p_n = 0usize;
         let mut branch = None;
         let mut tried_name = false;
+        let mut end = DecodeEnd::Limit;
         while generated.len() < limit {
             let step = generated.len() - 1;
             let current = *generated.last().unwrap();
-            let prediction = self.decode_step(current, step, &enc, &past)?;
+            // Short reads stay dynamic. Only the main path can overwrite its
+            // previous cache. Candidate branches must preserve their common prefix.
+            if step >= SHORT_LEN && buffers.as_ref().is_none_or(|b| step >= b.capacity) {
+                buffers = Some(self.kv_buffers(&enc, &past, step)?);
+            }
+            let prediction = self.decode_step(current, step, &enc, &past, buffers.as_mut())?;
             let next = prediction.next;
             let p = prediction.probability;
             steps += 1;
@@ -486,7 +615,8 @@ impl UniRec {
                 seconds: 0.,
             };
             // Limit speculative work to one name and one inline boundary per region.
-            if !tried_name
+            if mode != DecodeMode::Retry
+                && !tried_name
                 && prediction.names.len() >= 2
                 && step + 40 < limit
                 && prediction.names[0].probability >= p * 0.01
@@ -503,6 +633,8 @@ impl UniRec {
                 if let Some(path) = picked {
                     steps += fork.calls;
                     decode_s += fork.seconds;
+                    // The selected branch owns a different prefix.
+                    buffers = None;
                     past = path.cache;
                     p_sum += path.sum;
                     p_n += path.ids.len();
@@ -510,7 +642,7 @@ impl UniRec {
                     continue;
                 }
             }
-            if inline
+            if mode == DecodeMode::Inline
                 && branch.is_none()
                 && let Some(other) = prediction.alternate
             {
@@ -527,22 +659,38 @@ impl UniRec {
             past = prediction.past;
             generated.push(next);
             if next == EOS {
+                end = DecodeEnd::Eos;
                 break;
             }
             p_sum += p;
             p_n += 1;
+            if mode == DecodeMode::TableProbe && generated.len() == 13 {
+                let prefix = clean_special_tokens(&self.tokenizer.decode(&generated));
+                if prefix.trim_start().starts_with(r"\[")
+                    && prefix.contains(r"\begin{array}")
+                    && !prefix.contains(r"\]")
+                {
+                    end = DecodeEnd::Matrix;
+                    break;
+                }
+            }
+            if let Some(repeated) = self.tokenizer.repeated_suffix(&generated) {
+                generated.truncate(generated.len() - repeated);
+                end = DecodeEnd::Repeated;
+                break;
+            }
         }
 
         let raw = self.tokenizer.decode(&generated);
         let mut text = clean_special_tokens(&raw);
         if let Some(b) = branch
-            && generated.last() == Some(&EOS)
+            && end == DecodeEnd::Eos
         {
             text = b.apply(&text);
         }
         Ok(RecognizeOut {
             text,
-            complete: generated.last() == Some(&EOS),
+            end,
             encode_s,
             decode_s,
             decode_steps: steps,
@@ -579,7 +727,106 @@ pub(super) fn softmax_top1(logits: &[f32]) -> (usize, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::softmax_top1;
+    use super::{Tokenizer, softmax_top1};
+
+    #[test]
+    #[ignore]
+    fn kv_reuse_smoke_if_weights_exist() -> anyhow::Result<()> {
+        use super::{BOS, UniRec};
+        use crate::ocr::{RgbImg, SessionKind, build_session, models_dir, opendoc_dir, pipeline};
+
+        let dir = opendoc_dir(&models_dir());
+        let mut model = UniRec::new(
+            build_session(
+                &dir.join(pipeline::ENCODER_ONNX),
+                1,
+                SessionKind::UniRecEncoder,
+            )?,
+            build_session(
+                &dir.join(pipeline::DECODER_ONNX),
+                1,
+                SessionKind::UniRecDecoder,
+            )?,
+            Tokenizer::load(&dir.join(pipeline::TOKENIZER_JSON))?,
+        )?;
+        let (image, _) = model.encode(&RgbImg::blank(128, 64, 255))?;
+        let mut past = model.empty_cache()?;
+        let mut original = model.empty_cache()?;
+        let mut buffers = None;
+        let mut token = BOS;
+        for step in 0usize..8 {
+            if step.is_power_of_two() {
+                buffers = Some(model.kv_buffers(&image, &past, step)?);
+            }
+            let reference = model.decode_step(token, step, &image, &original, None)?;
+            let actual = model.decode_step(token, step, &image, &past, buffers.as_mut())?;
+            assert_eq!(reference.next, actual.next);
+            assert_eq!(reference.probability, actual.probability);
+            if step > 0 {
+                let old = past[0].0.try_extract_tensor::<f32>()?.1;
+                let new = actual.past[0].0.try_extract_tensor::<f32>()?.1;
+                assert_eq!(old.as_ptr() == new.as_ptr(), !step.is_power_of_two());
+            }
+            token = actual.next;
+            past = actual.past;
+            original = reference.past;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn periodic_math_does_not_cut_numbers_or_matrix_cells() {
+        let tokenizer = Tokenizer {
+            id_to_token: [r"\!", "\\", "Ġ", "0", "&", r"\\", "=", "x", r"\["]
+                .into_iter()
+                .map(|t| Some(t.to_string()))
+                .collect(),
+            name_tokens: Vec::new(),
+        };
+        let display = |ids: &[i64]| {
+            let mut prefix = vec![7; 32];
+            prefix[0] = 8;
+            prefix.extend_from_slice(ids);
+            tokenizer.repeated_suffix(&prefix)
+        };
+        assert_eq!(tokenizer.repeated_suffix(&[0; 48]), None);
+        assert_eq!(display(&[0; 47]), None);
+        assert_eq!(display(&[0; 48]), Some(48));
+        assert_eq!(display(&[1, 2].repeat(24)), Some(48));
+        assert_eq!(display(&[7, 6].repeat(80)), None);
+        assert_eq!(display(&[7, 6].repeat(96)), Some(192));
+        let mut off_grid = vec![8; 23];
+        off_grid.push(6);
+        off_grid.extend([7, 6].repeat(100));
+        assert_eq!(tokenizer.repeated_suffix(&off_grid), Some(200));
+        let mut period = [7; 24];
+        period[0] = 6;
+        assert_eq!(display(&period.repeat(12)), None);
+        assert_eq!(display(&period.repeat(16)), Some(384));
+        assert_eq!(display(&[3; 768]), None);
+        assert_eq!(display(&[7, 6, 3, 4].repeat(128)), None);
+        assert_eq!(display(&[7, 6, 3, 5].repeat(128)), None);
+    }
+
+    #[test]
+    fn only_an_unclosed_table_stops_on_unknown_tokens() {
+        let tokenizer = Tokenizer {
+            id_to_token: ["<table><tr><td>", "<|unk|>", "</td></tr></table>", "abc"]
+                .into_iter()
+                .map(|t| Some(t.to_string()))
+                .collect(),
+            name_tokens: Vec::new(),
+        };
+        let mut ids = vec![0];
+        ids.extend([1; 47]);
+        assert_eq!(tokenizer.repeated_suffix(&ids), None);
+        ids.push(1);
+        assert_eq!(tokenizer.repeated_suffix(&ids), Some(48));
+        ids[0] = 3;
+        assert_eq!(tokenizer.repeated_suffix(&ids), None);
+        ids.splice(..1, [0, 2]);
+        assert_eq!(tokenizer.repeated_suffix(&ids), None);
+    }
 
     #[test]
     fn softmax_top1_peaks_at_known_index() {

@@ -262,16 +262,38 @@ fn ort_environment() -> Result<&'static ort::environment::Environment> {
 enum SessionKind {
     Layout,
     UniRecEncoder,
-    Standard,
+    UniRecDecoder,
+    Handwriting,
 }
 
-fn build_session(path: &Path, intra: usize, spinning: bool, kind: SessionKind) -> Result<Session> {
+fn build_session(path: &Path, intra: usize, kind: SessionKind) -> Result<Session> {
     fn e<E: std::fmt::Display>(err: E) -> anyhow::Error {
         anyhow!("{}", err)
     }
     let mut builder = Session::builder(ort_environment()?)?;
-    // Large, variable-sized crops would pin the encoder's peak buffers until idle release.
-    if matches!(kind, SessionKind::UniRecEncoder) {
+    let setting = std::env::var("LOCALTEX_SPINNING").ok();
+    let brief_spin = cfg!(target_os = "windows")
+        && matches!(kind, SessionKind::UniRecDecoder)
+        && setting.is_none();
+    let spinning = setting.map_or(brief_spin, |value| value != "0");
+    if brief_spin {
+        // A short wait helps consecutive decoder kernels. Stop spinning between runs.
+        builder = builder
+            .with_config_entry("session.intra_op.spin_duration_us", "20")
+            .map_err(e)?
+            .with_config_entry("session.intra_op.spin_backoff_max", "8")
+            .map_err(e)?
+            .with_config_entry("session.force_spinning_stop", "1")
+            .map_err(e)?;
+    }
+    // Linux can shrink the encoder arena after each run. Keep the
+    // decoder's changing input sizes out of its arena on Linux instead.
+    let disable_arena = match kind {
+        SessionKind::UniRecEncoder => !cfg!(target_os = "linux"),
+        SessionKind::UniRecDecoder => cfg!(target_os = "linux"),
+        _ => false,
+    };
+    if disable_arena {
         builder = builder
             .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
             .map_err(e)?;
@@ -345,13 +367,12 @@ fn load_pipeline(dir: &Path) -> Result<Pipeline> {
 
 fn load_ink(dir: &Path) -> Result<InkTex> {
     let intra = default_intra();
-    let spinning = std::env::var("LOCALTEX_SPINNING").is_ok_and(|v| v != "0");
     let ink_dir = handwriting_dir(dir);
     eprintln!(
         "{APP_SLUG}: loading handwriting inktex ({intra} intra-op threads, {})",
         ink_dir.display()
     );
-    let ink = InkTex::load(&ink_dir, intra, spinning)?;
+    let ink = InkTex::load(&ink_dir, intra)?;
     eprintln!("{APP_SLUG}: loaded inktex encoder + decoder-step");
     Ok(ink)
 }

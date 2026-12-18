@@ -62,7 +62,64 @@ pub fn cap_megapixels_at(img: RgbaImage, max_px: u64) -> RgbaImage {
     let scale = (max_px as f64 / px as f64).sqrt();
     let tw = ((w as f64) * scale).round().max(1.0) as u32;
     let th = ((h as f64) * scale).round().max(1.0) as u32;
-    imageops::resize(&img, tw, th, imageops::FilterType::Triangle)
+    if (tw, th) == (w, h) {
+        return img;
+    }
+    shrink_triangle(&img, tw, th)
+}
+
+// Match imageops::resize with Triangle filtering, including the pass order and rounding,
+// without keeping a full floating-point RGBA image alive for a large scan.
+fn shrink_triangle(img: &RgbaImage, tw: u32, th: u32) -> RgbaImage {
+    fn taps(index: u32, input: u32, output: u32) -> impl Iterator<Item = (usize, f32)> {
+        let scale = input as f32 / output as f32;
+        let center = (index as f32 + 0.5) * scale;
+        let start = ((center - scale) as usize).min(input as usize - 1);
+        let end = ((center + scale).ceil() as usize).clamp(start + 1, input as usize);
+        let taps = (start..end).map(move |p| {
+            let distance = (p as f32 - (center - 0.5)) / scale;
+            (p, (1.0 - distance.abs()).max(0.0))
+        });
+        let sum = taps.clone().map(|(_, w)| w).sum::<f32>();
+        taps.map(move |(p, w)| (p, w / sum))
+            .filter(|&(_, w)| w != 0.0)
+    }
+
+    let (w, h) = img.dimensions();
+    let mut out = image::GenericImageView::buffer_with_dimensions(img, tw, th);
+    let pixels = img.as_raw().as_chunks::<4>().0;
+
+    // Bound the horizontal weight table for wide screenshots.
+    const STRIP: usize = 1024;
+    for first in (0..tw).step_by(STRIP) {
+        let columns: Vec<_> = (first..(first + STRIP as u32).min(tw))
+            .map(|x| taps(x, w, tw).collect::<smallvec::SmallVec<[_; 4]>>())
+            .collect();
+        let left = columns[0][0].0;
+        let right = columns.last().unwrap().last().unwrap().0;
+        let mut row = vec![[0.0_f32; 4]; right + 1 - left];
+        for y in 0..th {
+            row.fill([0.0; 4]);
+            for (sy, weight) in taps(y, h, th) {
+                let src = &pixels[sy * w as usize + left..];
+                for (acc, pixel) in row.iter_mut().zip(src) {
+                    for c in 0..4 {
+                        acc[c] += pixel[c] as f32 * weight;
+                    }
+                }
+            }
+            for (x, weights) in columns.iter().enumerate() {
+                let mut acc = [0.0; 4];
+                for &(sx, weight) in weights {
+                    for c in 0..4 {
+                        acc[c] += row[sx - left][c] * weight;
+                    }
+                }
+                out.put_pixel(first + x as u32, y, Rgba(acc.map(|v| v.round() as u8)));
+            }
+        }
+    }
+    out
 }
 
 /// Windows CF_DIB / CF_DIBV5 payload: BITMAPINFO header + bits, no BITMAPFILEHEADER.
@@ -189,7 +246,7 @@ pub fn jpeg_to_render(jpeg: &[u8]) -> Option<Arc<RenderImage>> {
 }
 
 pub fn decode_png_file(path: &std::path::Path) -> anyhow::Result<RgbaImage> {
-    Ok(image::open(path)?.to_rgba8())
+    Ok(image::open(path)?.into_rgba8())
 }
 
 pub fn crop(img: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> RgbaImage {
@@ -374,6 +431,31 @@ mod tests {
         let px = u64::from(out.width()) * u64::from(out.height());
         assert!(px <= 90_000);
         assert!(out.width() > 200 && out.height() > 200);
+    }
+
+    #[test]
+    fn scan_resize_matches_triangle_across_strips() {
+        for (w, h, limit) in [
+            (6353, 41, 120_000),
+            (3031, 23, 42_000),
+            (127, 517, 1_003),
+            (37, 89, 2_759),
+            (1, 91, 27),
+            (231, 1, 42),
+            (33, 26, 1),
+        ] {
+            let img = RgbaImage::from_fn(w, h, |x, y| {
+                Rgba([x as u8, y as u8, (x * y) as u8, (x * 7 + y * 37) as u8])
+            });
+            let resized = cap_megapixels_at(img.clone(), limit);
+            let expected = imageops::resize(
+                &img,
+                resized.width(),
+                resized.height(),
+                imageops::FilterType::Triangle,
+            );
+            assert_eq!(resized, expected);
+        }
     }
 
     fn packed_dib32(

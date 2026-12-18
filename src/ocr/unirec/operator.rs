@@ -104,6 +104,7 @@ impl UniRec {
             fork.pos + path.ids.len(),
             fork.image,
             prev,
+            None,
         )?;
         fork.calls += 1;
         fork.seconds += step.seconds;

@@ -199,6 +199,7 @@ impl UniRec {
                 pos + j,
                 fork.image,
                 cache.as_ref().unwrap_or(fork.past),
+                None,
             )?;
             cache = Some(step.past);
             fork.seconds += step.seconds;

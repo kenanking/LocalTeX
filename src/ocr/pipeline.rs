@@ -17,7 +17,7 @@ use ort::session::Session;
 use super::imgops::{self, RgbImg};
 use super::layout::{self, IMAGE_LABELS, Region};
 use super::text::{self, IGNORE_LABELS};
-use super::unirec::{RecognizeOut, Tokenizer, UniRec};
+use super::unirec::{DecodeEnd, DecodeMode, MAX_LEN, RETRY_LEN, RecognizeOut, Tokenizer, UniRec};
 use super::{PackReport, SessionKind, build_session, inspect_onnx_pack};
 use crate::doc::{Block, BlockKind, BlockRole, OcrMeta, Rect};
 use crate::identity::APP_SLUG;
@@ -41,31 +41,12 @@ pub struct Pipeline {
     pack_metadata: PackReport,
 }
 
-fn env_flag(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| v != "0")
-}
-
 impl Pipeline {
     pub fn load(dir: &Path, intra: usize) -> Result<Self> {
-        let spinning = env_flag("LOCALTEX_SPINNING");
-        eprintln!(
-            "{APP_SLUG}: intra_op_threads={intra} spinning={}",
-            if spinning { "on" } else { "off" }
-        );
-        let layout = build_session(&dir.join(LAYOUT_ONNX), intra, spinning, SessionKind::Layout)?;
+        let layout = build_session(&dir.join(LAYOUT_ONNX), intra, SessionKind::Layout)?;
         layout::validate(&layout)?;
-        let encoder = build_session(
-            &dir.join(ENCODER_ONNX),
-            intra,
-            spinning,
-            SessionKind::UniRecEncoder,
-        )?;
-        let decoder = build_session(
-            &dir.join(DECODER_ONNX),
-            intra,
-            spinning,
-            SessionKind::Standard,
-        )?;
+        let encoder = build_session(&dir.join(ENCODER_ONNX), intra, SessionKind::UniRecEncoder)?;
+        let decoder = build_session(&dir.join(DECODER_ONNX), intra, SessionKind::UniRecDecoder)?;
         let pack_metadata = inspect_onnx_pack(&[
             (&layout, "layout"),
             (&encoder, "unirec_encoder"),
@@ -85,32 +66,70 @@ impl Pipeline {
         &self.pack_metadata
     }
 
-    fn recognize_region(&mut self, crop: &RgbImg, kind: RecKind) -> Result<RecognizeOut> {
-        if kind == RecKind::Formula {
-            return self.unirec.recognize(&imgops::crop_margin(crop), false);
-        }
-        let mut out = self.unirec.recognize(crop, kind == RecKind::Text)?;
-        if kind != RecKind::Text
-            || !out.complete
-            || !looks_like_dropped_english_spaces(crop, &out.text)
+    fn recognize_region(
+        &mut self,
+        crop: &RgbImg,
+        kind: RecKind,
+        timing: &mut Timing,
+    ) -> Result<RecognizeOut> {
+        let tight = (kind == RecKind::Formula).then(|| imgops::crop_margin(crop));
+        let crop = tight.as_ref().unwrap_or(crop);
+        let mode = if kind == RecKind::Text {
+            DecodeMode::Inline
+        } else {
+            DecodeMode::Plain
+        };
+        let out = self.unirec.recognize(crop, mode)?;
+        timing.add(&out);
+        if out.end == DecodeEnd::Repeated && matches!(kind, RecKind::Formula | RecKind::Text) {
+            // Re-read with a margin, then with padding aligned to the encoder grid.
+            let margin = (crop.w + 32, crop.h + 32);
+            let grid = (crop.w.next_multiple_of(64), crop.h.next_multiple_of(64));
+            let mut plain = None;
+            let mut spent = out.decode_steps;
+            for (i, (w, h)) in [margin, grid].into_iter().enumerate() {
+                // A late loop must not turn into more work than a full decode.
+                if spent > MAX_LEN - RETRY_LEN {
+                    break;
+                }
+                if (w, h) == (crop.w, crop.h) || (i == 1 && margin == grid) {
+                    continue;
+                }
+                let view = imgops::centered(crop, w, h);
+                let retry = self.unirec.recognize(&view, DecodeMode::Retry)?;
+                timing.add(&retry);
+                spent += retry.decode_steps;
+                if retry.end != DecodeEnd::Eos || retry.p_sum < 0.80 * retry.p_n as f32 {
+                    continue;
+                }
+                let text = retry.text.trim();
+                if text.starts_with(r"\[") {
+                    let body = crate::math::unwrap_formula(&text::handle_formula(text)).0;
+                    if !body.is_empty() && valid_math(&body) {
+                        return Ok(retry);
+                    }
+                } else if kind == RecKind::Text
+                    && !text.is_empty()
+                    && !text.contains(['\\', '$', '<'])
+                {
+                    if plain.as_deref() == Some(text) {
+                        return Ok(retry);
+                    }
+                    plain = Some(text.to_owned());
+                }
+            }
+        } else if kind == RecKind::Text
+            && out.end == DecodeEnd::Eos
+            && looks_like_dropped_english_spaces(crop, &out.text)
         {
-            return Ok(out);
+            let retry = self
+                .unirec
+                .recognize(&imgops::pad_to_unirec_height_128(crop), DecodeMode::Plain)?;
+            timing.add(&retry);
+            if retry.end == DecodeEnd::Eos && only_adds_whitespace(&out.text, &retry.text) {
+                return Ok(retry);
+            }
         }
-
-        let retry = self
-            .unirec
-            .recognize(&imgops::pad_to_unirec_height_128(crop), false)?;
-        let timing = (
-            out.encode_s + retry.encode_s,
-            out.decode_s + retry.decode_s,
-            out.decode_steps + retry.decode_steps,
-        );
-        if retry.complete && only_adds_whitespace(&out.text, &retry.text) {
-            out = retry;
-        }
-        out.encode_s = timing.0;
-        out.decode_s = timing.1;
-        out.decode_steps = timing.2;
         Ok(out)
     }
 
@@ -153,10 +172,22 @@ impl Pipeline {
                 pending.push(None);
                 continue;
             };
-            let out = self.recognize_region(&crop, kind)?;
+            let cropped = crop.w < image.w || crop.h < image.h;
+            let out = if n_layout == 1 && cropped && kind == RecKind::Table {
+                // A LaTeX matrix would be discarded by the HTML table extractor.
+                let out = self.unirec.recognize(&crop, DecodeMode::TableProbe)?;
+                timing.add(&out);
+                if out.end == DecodeEnd::Matrix {
+                    retry_whole = true;
+                    continue;
+                }
+                out
+            } else {
+                self.recognize_region(&crop, kind, &mut timing)?
+            };
             if n_layout == 1
                 && kind == RecKind::FormulaNumber
-                && out.complete
+                && out.end == DecodeEnd::Eos
                 && region.score >= FORMULA_NUMBER_MIN_SCORE
                 && crop.w as f32 <= image.w as f32 * FORMULA_NUMBER_MAX_WIDTH_RATIO
                 // A missing formula must leave ink to one side of its number.
@@ -167,11 +198,11 @@ impl Pipeline {
             }
             // A discarded crop can miss content outside its bounds. Don't
             // override explicit image/chart exclusions or repeat a full crop.
-            retry_whole |= out.complete
-                && kind != RecKind::FormulaNumber
-                && (crop.w < image.w || crop.h < image.h);
-            timing.add(&out);
-            conf.add(out.p_sum, out.p_n, region.score, region.coord);
+            retry_whole |= out.end == DecodeEnd::Eos && kind != RecKind::FormulaNumber && cropped;
+            // Repeated tokens can be highly probable even when the formula is incomplete.
+            if out.end != DecodeEnd::Repeated {
+                conf.add(out.p_sum, out.p_n, region.score, region.coord);
+            }
             pending.push(Some(PendingRec {
                 base,
                 coord: region.coord,
@@ -226,11 +257,11 @@ impl Pipeline {
             let crop = (n_layout == 0)
                 .then(|| imgops::crop_margin(image))
                 .filter(|crop| crop.w <= image.w / 2 && crop.h <= image.h / 2);
-            let out = self.recognize_region(crop.as_ref().unwrap_or(image), RecKind::Text)?;
-            timing.add(&out);
+            let out =
+                self.recognize_region(crop.as_ref().unwrap_or(image), RecKind::Text, &mut timing)?;
             let coord = [0.0, 0.0, image.w as f32, image.h as f32];
             conf = ConfAcc::default();
-            if out.complete
+            if out.end == DecodeEnd::Eos
                 && let Some(block) = whole_image_block(out.text, coord, fallback_tag)
             {
                 conf.token_sum = out.p_sum;

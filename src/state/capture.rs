@@ -193,7 +193,7 @@ impl AppState {
             self.spawn_paste_image(
                 move || {
                     image::load_from_memory(&bytes)
-                        .map(|d| d.to_rgba8())
+                        .map(image::DynamicImage::into_rgba8)
                         .map_err(|err| anyhow::anyhow!("{err}"))
                 },
                 cx,
