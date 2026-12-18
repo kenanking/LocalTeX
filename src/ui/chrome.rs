@@ -459,6 +459,24 @@ impl MainWindow {
         } else {
             (status_kind, status_label)
         };
+        let mut change = None;
+        if matches!(self.view, View::Library)
+            && self
+                .intake
+                .as_ref()
+                .is_none_or(|batch| batch.counts.single_image())
+            && let Some(doc) = state.selected_doc()
+        {
+            if matches!(doc.status, DocStatus::Recognizing)
+                && let Some(frame) = &self.preview.draft
+            {
+                change = frame.correction.as_ref();
+            } else if let Some((id, revision, text)) = &self.preview.correction
+                && (*id, *revision) == (doc.id, doc.revision)
+            {
+                change = Some(text);
+            }
+        }
         let open_update = cx.entity();
         let main = cx.entity();
         let compact = reminder.is_some() && window.viewport_size().width < px(620.);
@@ -482,6 +500,19 @@ impl MainWindow {
                         .text_ellipsis()
                         .text_color(rgb(theme::MUTED))
                         .child(SharedString::from(status_label)),
+                )
+            })
+            .when_some(change, |d, text| {
+                d.child(
+                    div()
+                        .max_w(px(f32::from(window.viewport_size().width) * 0.55))
+                        .text_xs()
+                        .text_ellipsis()
+                        .text_color(rgb(theme::ACCENT))
+                        .bg(theme::accent_soft())
+                        .px_1()
+                        .rounded(theme::RADIUS_TAG)
+                        .child(SharedString::from(text.clone())),
                 )
             })
             .when_some(model, |d, pack| {

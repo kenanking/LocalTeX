@@ -113,11 +113,7 @@ fn run(mut seat: instance::Seat) {
     gpui_platform::application()
         .with_assets(crate::icon::Assets)
         .run(move |cx: &mut App| {
-            let fonts = mathglyph::FONT_FILES
-                .iter()
-                .filter_map(|file| mathglyph::font_bytes(file))
-                .collect();
-            if let Err(error) = cx.text_system().add_fonts(fonts) {
+            if let Err(error) = cx.text_system().add_fonts(preview::math_fonts()) {
                 eprintln!("Loading math fonts: {error}");
             }
             let prefs = crate::prefs::Prefs::load();

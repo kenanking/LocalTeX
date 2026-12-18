@@ -244,11 +244,9 @@ impl MainWindow {
     }
 
     pub(crate) fn ensure_selected_full(&mut self, cx: &mut Context<Self>) {
-        if self
-            .intake
-            .as_ref()
-            .is_some_and(|batch| batch.phase == IntakePhase::Running)
-        {
+        if self.intake.as_ref().is_some_and(|batch| {
+            batch.phase == IntakePhase::Running && !batch.counts.single_image()
+        }) {
             return;
         }
         let (id, pixels) = {
@@ -342,10 +340,17 @@ impl MainWindow {
             return;
         };
         self.media.derived_busy = true;
+        let text = cx.text_system().clone();
         cx.spawn(async move |this, cx| {
             let built = cx
                 .background_spawn(async move {
-                    let preview = document_preview_with_font(&blocks, prefs.content_font);
+                    let text = gpui::WindowTextSystem::new(text);
+                    let preview = document_preview_with_font(
+                        &blocks,
+                        prefs.content_font,
+                        prefs.reading_width,
+                        &text,
+                    );
                     let rows = derived_copy_rows(&blocks, &prefs);
                     DocDerived {
                         id,
@@ -353,6 +358,7 @@ impl MainWindow {
                         inline_delim: prefs.inline_delim,
                         block_delim: prefs.block_delim,
                         content_font: prefs.content_font,
+                        reading_width: prefs.reading_width,
                         preview: preview.into(),
                         copy_rows: rows,
                     }

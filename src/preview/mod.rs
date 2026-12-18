@@ -1,9 +1,9 @@
-use gpui::SharedString;
+use gpui::{SharedString, WindowTextSystem};
 
 use crate::doc::{Block, BlockKind, BlockRole, MathRun, SnipKind, snip_kind, split_math};
 use crate::export::CopyKind;
 use crate::math::ScriptKind;
-use crate::prefs::{BlockDelim, ContentFontSize, InlineDelim, Prefs};
+use crate::prefs::{BlockDelim, ContentFontSize, InlineDelim, Prefs, ReadingWidth};
 use crate::table;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -12,6 +12,7 @@ mod formula;
 mod table_layout;
 
 pub use formula::Formula;
+pub(crate) use formula::math_fonts;
 
 #[derive(Clone, Debug)]
 pub struct ScriptGlyph {
@@ -105,6 +106,7 @@ impl PreviewBlock {
 pub struct PreviewLayout {
     pub width: f32,
     pub height: f32,
+    pub pad_x: f32,
     pub cells: Vec<PlacedCell>,
 }
 
@@ -118,8 +120,10 @@ pub struct PlacedCell {
     pub h: f32,
     pub segs: Vec<InlineSeg>,
     pub header: bool,
-    pub numeric: bool,
+    pub centered: bool,
+    pub wrap: bool,
     pub colspan: usize,
+    pub rowspan: usize,
 }
 
 pub struct DocDerived {
@@ -128,6 +132,7 @@ pub struct DocDerived {
     pub inline_delim: InlineDelim,
     pub block_delim: BlockDelim,
     pub content_font: ContentFontSize,
+    pub reading_width: ReadingWidth,
     pub preview: Arc<[PreviewBlock]>,
     pub copy_rows: Vec<DerivedCopyRow>,
 }
@@ -164,6 +169,7 @@ impl DocDerived {
             && self.inline_delim == prefs.inline_delim
             && self.block_delim == prefs.block_delim
             && self.content_font == prefs.content_font
+            && self.reading_width == prefs.reading_width
     }
 }
 
@@ -302,10 +308,6 @@ fn segs_from_text(text: &str, font: ContentFontSize) -> Vec<InlineSeg> {
     segs_from_normalized(&text.split_whitespace().collect::<Vec<_>>().join(" "), font)
 }
 
-fn segs_from_cell(text: &str, font: ContentFontSize) -> Vec<InlineSeg> {
-    segs_from_normalized(&table::cell_display_text(text), font)
-}
-
 fn segs_from_normalized(normalized: &str, font: ContentFontSize) -> Vec<InlineSeg> {
     if normalized.is_empty() {
         return Vec::new();
@@ -361,14 +363,23 @@ pub fn inline_preview(text: &str) -> Vec<InlineSeg> {
     segs_from_text(text, ContentFontSize::Medium)
 }
 
-fn push_table_block(html: &str, out: &mut Vec<PreviewBlock>, font: ContentFontSize) {
-    if let Some(table) = table::parse_html(html) {
-        out.push(PreviewBlock::Table(table_layout::table_preview_layout(
-            &table, font,
-        )));
-    } else {
-        out.push(PreviewBlock::Fallback(html.to_string()));
-    }
+fn table_block(
+    html: &str,
+    font: ContentFontSize,
+    reading_width: ReadingWidth,
+    partial: bool,
+    text: &WindowTextSystem,
+) -> PreviewBlock {
+    let Some(table) = table::parse_html(html) else {
+        return PreviewBlock::Fallback(html.to_string());
+    };
+    PreviewBlock::Table(table_layout::table_preview_layout(
+        &table,
+        font,
+        reading_width.cap_px(),
+        partial,
+        text,
+    ))
 }
 
 fn push_display(tex: &str, fallback: &str, font: ContentFontSize, out: &mut Vec<PreviewBlock>) {
@@ -396,11 +407,28 @@ fn push_display(tex: &str, fallback: &str, font: ContentFontSize, out: &mut Vec<
 }
 
 #[cfg(test)]
-pub fn document_preview(blocks: &[Block]) -> Vec<PreviewBlock> {
-    document_preview_with_font(blocks, ContentFontSize::Medium)
+pub(crate) fn test_text_system() -> WindowTextSystem {
+    WindowTextSystem::new(Arc::new(gpui::TextSystem::new(Arc::new(
+        gpui::NoopTextSystem,
+    ))))
 }
 
-pub fn document_preview_with_font(blocks: &[Block], font: ContentFontSize) -> Vec<PreviewBlock> {
+#[cfg(test)]
+pub fn document_preview(blocks: &[Block]) -> Vec<PreviewBlock> {
+    document_preview_with_font(
+        blocks,
+        ContentFontSize::Medium,
+        ReadingWidth::default(),
+        &test_text_system(),
+    )
+}
+
+pub fn document_preview_with_font(
+    blocks: &[Block],
+    font: ContentFontSize,
+    reading_width: ReadingWidth,
+    text: &WindowTextSystem,
+) -> Vec<PreviewBlock> {
     let formula_only = matches!(snip_kind(blocks), SnipKind::Formula);
     let mut out = Vec::new();
     let mut para: Vec<InlineSeg> = Vec::new();
@@ -421,7 +449,7 @@ pub fn document_preview_with_font(blocks: &[Block], font: ContentFontSize) -> Ve
             BlockKind::Table => {
                 flush_para(&mut para, &mut out);
                 prev_body_text = false;
-                push_table_block(&block.text, &mut out, font);
+                out.push(table_block(&block.text, font, reading_width, false, text));
             }
             BlockKind::Formula => {
                 let (body, unwrapped_display) = crate::math::unwrap_formula(&block.text);
@@ -488,6 +516,74 @@ pub fn document_preview_with_font(blocks: &[Block], font: ContentFontSize) -> Ve
     }
     flush_para(&mut para, &mut out);
     out
+}
+
+pub(crate) struct LivePreview {
+    text: WindowTextSystem,
+    reading_width: ReadingWidth,
+    regions: usize,
+    stable: Vec<PreviewBlock>,
+}
+
+impl LivePreview {
+    pub fn new(text: WindowTextSystem, reading_width: ReadingWidth) -> Self {
+        Self {
+            text,
+            reading_width,
+            regions: 0,
+            stable: Vec::new(),
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        draft: &crate::ocr::Draft,
+        font: ContentFontSize,
+    ) -> Option<Arc<[PreviewBlock]>> {
+        let render = |block: &Block, partial| {
+            if block.kind != BlockKind::Table {
+                return document_preview_with_font(
+                    std::slice::from_ref(block),
+                    font,
+                    self.reading_width,
+                    &self.text,
+                );
+            }
+            let PreviewBlock::Table(mut layout) =
+                table_block(&block.text, font, self.reading_width, partial, &self.text)
+            else {
+                return Vec::new();
+            };
+            // One unreadable formula should not hide the rest of a live table.
+            for seg in layout.cells.iter_mut().flat_map(|cell| &mut cell.segs) {
+                if let InlineSeg::Error { source, .. } = seg {
+                    *seg = InlineSeg::Text(std::mem::take(source));
+                }
+            }
+            vec![PreviewBlock::Table(layout)]
+        };
+        for block in &draft.completed[self.regions..] {
+            let preview = render(block, false);
+            if !preview.iter().any(PreviewBlock::has_error) {
+                self.stable.extend(preview);
+            } else {
+                self.stable
+                    .push(PreviewBlock::Paragraph(vec![InlineSeg::Text(
+                        block.text.clone(),
+                    )]));
+            }
+            self.regions += 1;
+        }
+        let mut blocks = self.stable.clone();
+        if let Some(block) = &draft.partial {
+            let active = render(block, true);
+            if active.is_empty() || active.iter().any(PreviewBlock::has_error) {
+                return None;
+            }
+            blocks.extend(active);
+        }
+        (!blocks.is_empty()).then(|| blocks.into())
+    }
 }
 
 #[cfg(test)]

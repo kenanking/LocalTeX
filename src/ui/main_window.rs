@@ -33,6 +33,7 @@ use crate::actions::{
     PasteSnip, QuitApp, RetryOcr, SelectNext, SelectPrev, StartDraw, ToggleSidebar, ToggleSource,
     UploadImage,
 };
+use crate::doc::DocStatus;
 use crate::export::CopyKind;
 use crate::i18n::t;
 use crate::ocr::packs::Pack;
@@ -45,7 +46,17 @@ pub(crate) enum View {
     Settings,
 }
 
+pub(crate) struct LiveFrame {
+    pub id: Uuid,
+    pub revision: u64,
+    pub blocks: std::sync::Arc<[crate::preview::PreviewBlock]>,
+    pub streaming_text: bool,
+    pub correction: Option<String>,
+}
+
 pub(crate) struct PreviewPane {
+    pub(crate) draft: Option<LiveFrame>,
+    pub(crate) correction: Option<(Uuid, u64, String)>,
     pub(crate) vscroll: ScrollArea,
     nested: HashMap<String, ScrollArea>,
     pub(crate) sel: Rc<RefCell<PreviewSel>>,
@@ -55,6 +66,8 @@ pub(crate) struct PreviewPane {
 impl PreviewPane {
     fn new() -> Self {
         Self {
+            draft: None,
+            correction: None,
             vscroll: ScrollArea::default(),
             nested: HashMap::new(),
             sel: Rc::new(RefCell::new(PreviewSel::default())),
@@ -603,6 +616,69 @@ impl MainWindow {
         }
     }
 
+    pub(crate) fn show_draft(
+        &mut self,
+        id: Uuid,
+        revision: u64,
+        blocks: std::sync::Arc<[crate::preview::PreviewBlock]>,
+        streaming_text: bool,
+        correction: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        if !state.main_window_visible()
+            || !matches!(self.view, View::Library)
+            || !state.selected_doc().is_some_and(|doc| {
+                doc.id == id
+                    && doc.revision == revision
+                    && matches!(doc.status, DocStatus::Recognizing)
+            })
+        {
+            return;
+        }
+        self.preview.reset_for(id);
+        self.preview.sel.borrow_mut().clear();
+        self.preview.draft = Some(LiveFrame {
+            id,
+            revision,
+            blocks,
+            streaming_text,
+            correction,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn flash_correction(
+        &mut self,
+        id: Uuid,
+        revision: u64,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).selected() != Some(id) {
+            return;
+        }
+        let revision = revision.wrapping_add(1);
+        self.preview.correction = Some((id, revision, text));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(650))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .preview
+                    .correction
+                    .as_ref()
+                    .is_some_and(|(doc, r, _)| (*doc, *r) == (id, revision))
+                {
+                    this.preview.correction = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn copy(&mut self, _: &CopyExport, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.preview.sel.borrow().selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -750,6 +826,37 @@ impl Focusable for MainWindow {
 impl gpui::Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tips.borrow_mut().begin_frame();
+        if let Some(frame) = &self.preview.draft {
+            let doc = self
+                .state
+                .read(cx)
+                .selected_doc()
+                .filter(|doc| doc.id == frame.id);
+            let current = doc.is_some_and(|d| {
+                matches!(d.status, DocStatus::Recognizing) && d.revision == frame.revision
+            });
+            let finished = doc.is_some_and(|d| {
+                matches!(d.status, DocStatus::Ready)
+                    && d.revision == frame.revision.wrapping_add(1)
+                    && !d.is_edited()
+            });
+            if current || finished {
+                let scroll = &self.preview.vscroll;
+                if !scroll.dragging()
+                    && scroll.handle.max_offset().y + scroll.handle.offset().y <= gpui::px(4.)
+                {
+                    scroll.handle.scroll_to_bottom();
+                }
+            }
+            // Keep the last draft until the final typesetting job lands.
+            let ready =
+                self.media.derived.as_ref().is_some_and(|d| {
+                    d.id == frame.id && d.revision == frame.revision.wrapping_add(1)
+                });
+            if !current && (!finished || ready) {
+                self.preview.draft = None;
+            }
+        }
         self.search.update(cx, |field, cx| {
             field.set_placeholder(t("history.search_placeholder"), cx);
         });
@@ -850,7 +957,12 @@ impl gpui::Render for MainWindow {
             None
         };
         let reduced = super::scroll::reduced_motion(cx);
-        let intake = match (hover, self.intake.as_ref()) {
+        let intake = match (
+            hover,
+            self.intake
+                .as_ref()
+                .filter(|batch| self.preview.draft.is_none() || !batch.counts.single_image()),
+        ) {
             (Some(counts), _) => Some(
                 render_intake_overlay(IntakeKind::Hover, counts, None, &[], reduced)
                     .into_any_element(),

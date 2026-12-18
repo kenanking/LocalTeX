@@ -231,7 +231,7 @@ impl IntakePresentation {
     }
 
     pub fn show_result_immediately(&self) -> bool {
-        self.counts.images == 1 && self.counts.skipped == 0 && self.succeeded == 1
+        self.counts.single_image() && self.succeeded == 1
     }
 
     fn has_active_feedback(&self) -> bool {

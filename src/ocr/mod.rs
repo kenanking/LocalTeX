@@ -19,6 +19,8 @@ mod onnx_meta;
 pub mod packs;
 use packs::Pack;
 mod pipeline;
+mod stream;
+pub(crate) use stream::{Draft, Progress};
 mod text;
 mod unirec;
 
@@ -141,7 +143,11 @@ impl Engine {
         }
     }
 
-    pub fn recognize(&self, image: &RgbaImage) -> Result<OcrResult> {
+    pub fn recognize(
+        &self,
+        image: &RgbaImage,
+        progress: Option<&mut Progress>,
+    ) -> Result<OcrResult> {
         if !self.opendoc_ok {
             bail!(
                 "OpenDoc models missing in {}",
@@ -160,7 +166,7 @@ impl Engine {
         }
         let pipeline = guard.page.as_mut().expect("ocr just loaded");
         let mut rgb = rgba_to_rgb(image)?;
-        let result = pipeline.infer(&mut rgb);
+        let result = pipeline.infer(&mut rgb, progress);
         drop(rgb);
         drop(guard);
         trim_process_heap();
@@ -552,7 +558,7 @@ mod tests {
         };
         assert!(matches!(engine.status(), EngineStatus::MissingModels));
         let img = RgbaImage::from_pixel(8, 8, image::Rgba([255, 255, 255, 255]));
-        assert!(engine.recognize(&img).is_err());
+        assert!(engine.recognize(&img, None).is_err());
         let traces = vec![vec![[0.0, 0.0, 0.0], [1.0, 0.0, 1.0]]];
         assert!(engine.recognize_ink(&traces, (8, 8)).is_err());
     }
@@ -709,7 +715,7 @@ mod tests {
             (1000, 160, 255),
         ] {
             let img = RgbaImage::from_pixel(width, height, image::Rgba([level, level, level, 255]));
-            let out = engine.recognize(&img).expect("OpenDoc recognize");
+            let out = engine.recognize(&img, None).expect("OpenDoc recognize");
             assert!(out.blocks.is_empty(), "blank {width}x{height} image");
             assert!(out.meta.is_none());
         }
@@ -724,7 +730,7 @@ mod tests {
                 };
                 image::Rgba([level, level, level, 255])
             });
-            let out = engine.recognize(&img).expect("OpenDoc recognize");
+            let out = engine.recognize(&img, None).expect("OpenDoc recognize");
             assert!(out.blocks.is_empty(), "unexpected content for {case}");
             assert!(out.meta.is_none());
         }
@@ -738,7 +744,9 @@ mod tests {
                     plus.put_pixel(256 - stroke / 2 + j, height / 2 - 16 + i, black);
                 }
             }
-            let out = engine.recognize(&plus).expect("whole-image recognition");
+            let out = engine
+                .recognize(&plus, None)
+                .expect("whole-image recognition");
             assert_eq!(out.blocks.len(), 1);
             assert_eq!(out.blocks[0].bbox, Rect::from_points(0, 0, 512, height));
             assert_eq!(text::normalize_text(&out.blocks[0].text), "+");

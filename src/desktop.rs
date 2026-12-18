@@ -16,6 +16,8 @@ use crate::identity::APP_SLUG;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::overlay_scrolling;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 mod other;
 #[cfg(target_os = "windows")]

@@ -469,6 +469,12 @@ detail.no_content:
 detail.recognizing:
   en: Recognizing…
   zh-CN: 识别中…
+detail.inline_repair:
+  en: Inline math boundary corrected
+  zh-CN: 已修正行内公式边界
+detail.repaired:
+  en: Recognition corrected
+  zh-CN: 已修正识别结果
 detail.no_preview_yet:
   en: No preview yet.
   zh-CN: 尚无预览。

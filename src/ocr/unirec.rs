@@ -575,6 +575,15 @@ impl UniRec {
     }
 
     pub(super) fn recognize(&mut self, img: &RgbImg, mode: DecodeMode) -> Result<RecognizeOut> {
+        self.decode(img, mode, None)
+    }
+
+    pub(super) fn decode(
+        &mut self,
+        img: &RgbImg,
+        mode: DecodeMode,
+        mut progress: Option<&mut super::Progress>,
+    ) -> Result<RecognizeOut> {
         let limit = match mode {
             DecodeMode::Short => SHORT_LEN,
             DecodeMode::Retry => RETRY_LEN,
@@ -600,6 +609,11 @@ impl UniRec {
             // previous cache. Candidate branches must preserve their common prefix.
             if step >= SHORT_LEN && buffers.as_ref().is_none_or(|b| step >= b.capacity) {
                 buffers = Some(self.kv_buffers(&enc, &past, step)?);
+            }
+            if step > 0
+                && let Some(s) = &mut progress
+            {
+                s.prefix(&self.tokenizer, &generated);
             }
             let prediction = self.decode_step(current, step, &enc, &past, buffers.as_mut())?;
             let next = prediction.next;
@@ -638,6 +652,15 @@ impl UniRec {
                     past = path.cache;
                     p_sum += path.sum;
                     p_n += path.ids.len();
+                    if let Some(s) = &mut progress {
+                        let selected = self.tokenizer.decode(&path.ids);
+                        if let Some((_, call)) = selected.split_once('{')
+                            && let Some((name, _)) = call.split_once('}')
+                        {
+                            let primary = self.tokenizer.decode(&[next]);
+                            s.correct(primary.trim_start_matches('\\'), name);
+                        }
+                    }
                     generated.extend(path.ids);
                     continue;
                 }
@@ -686,7 +709,13 @@ impl UniRec {
         if let Some(b) = branch
             && end == DecodeEnd::Eos
         {
-            text = b.apply(&text);
+            let selected = b.apply(&text);
+            if let Some(s) = &mut progress
+                && text != selected
+            {
+                s.correct_inline();
+            }
+            text = selected;
         }
         Ok(RecognizeOut {
             text,

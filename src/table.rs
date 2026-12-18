@@ -221,7 +221,7 @@ fn latex_cell(s: &str) -> String {
     if s.is_empty() {
         return String::new();
     }
-    if looks_like_list(s) {
+    if s.contains('\n') || looks_like_list(s) {
         let lines: Vec<String> = s
             .lines()
             .map(str::trim)
@@ -309,11 +309,9 @@ pub fn parse_html(html: &str) -> Option<Table> {
                 colspan,
             });
         }
-        if !row.is_empty() {
-            rows.push(row);
-        }
+        rows.push(row);
     }
-    if rows.is_empty() {
+    if rows.iter().all(Vec::is_empty) {
         None
     } else {
         Some(Table { rows })
@@ -352,7 +350,7 @@ impl Table {
                 out.push_str("<td");
                 out.push_str(&attrs);
                 out.push('>');
-                out.push_str(&html_escape(&cell.text));
+                out.push_str(&html_escape(&cell.text).replace('\n', "<br>"));
                 out.push_str("</td>");
             }
             out.push_str("</tr>");
@@ -375,17 +373,31 @@ pub fn parse_tabular(tex: &str) -> Option<Table> {
     let rest = skip_optional_pos(rest);
     let rest = skip_colspec(rest)?;
     let inner = rest.strip_suffix("\\end{tabular}")?.trim();
-    let inner = strip_hline(inner);
+    let inner = strip_table_rules(inner);
     let mut rows = Vec::new();
+    let mut rowspans: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
     for raw in split_rows(&inner) {
         let raw = raw.trim();
         if raw.is_empty() {
             continue;
         }
-        let cells = split_align_aware(raw, '&')
-            .into_iter()
-            .map(|c| parse_cell(c.trim()))
-            .collect();
+        let mut cells = Vec::new();
+        let mut col = 0usize;
+        rowspans.retain(|(until, _)| *until > rows.len());
+        for part in split_align_aware(raw, '&') {
+            let cell = parse_cell(part.trim());
+            let end = col.checked_add(cell.colspan)?;
+            // LaTeX emits empty & fields under a multirow. HTML omits those slots.
+            if cell.text.is_empty() && rowspans.iter().any(|(_, cols)| cols.contains(&col)) {
+                col = end;
+                continue;
+            }
+            if cell.rowspan > 1 {
+                rowspans.push((rows.len().checked_add(cell.rowspan)?, col..end));
+            }
+            cells.push(cell);
+            col = end;
+        }
         rows.push(cells);
     }
     if rows.is_empty() {
@@ -412,8 +424,11 @@ fn skip_colspec(s: &str) -> Option<&str> {
     Some(after)
 }
 
-fn strip_hline(s: &str) -> String {
-    s.replace("\\hline", "")
+fn strip_table_rules(s: &str) -> String {
+    static RULE: OnceLock<Regex> = OnceLock::new();
+    RULE.get_or_init(|| {
+        Regex::new(r"\\(?:(?:hline|toprule|midrule|bottomrule)\b|(?:cline|cmidrule)(?:\([lr]*\))?\s*\{\d+-\d+\})").unwrap()
+    }).replace_all(s, "").into_owned()
 }
 
 fn split_rows(s: &str) -> Vec<String> {
@@ -463,7 +478,7 @@ fn split_align_aware(s: &str, sep: char) -> Vec<String> {
                 depth = (depth - 1).max(0);
                 buf.push(ch);
             }
-            c if c == sep && depth == 0 => {
+            c if c == sep && depth == 0 && !buf.ends_with('\\') => {
                 cells.push(std::mem::take(&mut buf));
             }
             _ => buf.push(ch),
@@ -474,30 +489,40 @@ fn split_align_aware(s: &str, sep: char) -> Vec<String> {
 }
 
 fn parse_cell(cell: &str) -> Cell {
-    if let Some((n, text)) = parse_command(cell, "multicolumn") {
-        return Cell {
-            text,
-            rowspan: 1,
-            colspan: n,
+    let mut rowspan = 1;
+    let mut colspan = 1;
+    let mut inner = cell;
+    while let Some((name, rest)) = inner
+        .trim()
+        .strip_prefix('\\')
+        .and_then(|s| s.split_once('{'))
+    {
+        let span = match name {
+            "multicolumn" => &mut colspan,
+            "multirow" => &mut rowspan,
+            _ => break,
         };
+        let Some((n, body)) = parse_span(rest) else {
+            break;
+        };
+        *span = n;
+        inner = body;
     }
-    if let Some((n, text)) = parse_command(cell, "multirow") {
-        return Cell {
-            text,
-            rowspan: n,
-            colspan: 1,
-        };
+    let mut text = unwrap_shortstack(inner);
+    if !text.contains('$') {
+        text = text
+            .replace(r"\&", "&")
+            .replace(r"\%", "%")
+            .replace(r"\_", "_");
     }
     Cell {
-        text: unwrap_shortstack(cell),
-        rowspan: 1,
-        colspan: 1,
+        text,
+        rowspan,
+        colspan,
     }
 }
 
-fn parse_command(cell: &str, name: &str) -> Option<(usize, String)> {
-    let prefix = format!("\\{name}{{");
-    let rest = cell.trim().strip_prefix(&prefix)?;
+fn parse_span(rest: &str) -> Option<(usize, &str)> {
     let (n_s, after_n) = crate::math::split_braced(rest)?;
     let n: usize = n_s.trim().parse().ok()?;
     let after_n = after_n.trim_start();
@@ -509,8 +534,7 @@ fn parse_command(cell: &str, name: &str) -> Option<(usize, String)> {
         after_n
     };
     let rest = rest.strip_prefix('{')?;
-    let (text, _) = crate::math::split_braced(rest)?;
-    Some((n, unwrap_shortstack(&text)))
+    Some((n.max(1), rest.trim_end().strip_suffix('}')?))
 }
 
 fn unwrap_shortstack(s: &str) -> String {
@@ -537,6 +561,10 @@ fn strip_tags(s: &str) -> String {
 /// UniRec cells are usually plain text. Richer HTML (`<br>`, `<ul>`, `<ol>`)
 /// is folded into Markdown-like list lines so preview and copy keep structure.
 fn cell_text_from_html(raw: &str) -> String {
+    // Unmarked OCR line breaks are whitespace. Preserve explicit breaks and lists.
+    if raw.contains('\n') && !looks_like_list(raw) {
+        return decode_html(&strip_tags(&rewrite_cell_markup(&raw.replace('\n', " "))));
+    }
     decode_html(&strip_tags(&rewrite_cell_markup(raw)))
 }
 
@@ -618,17 +646,13 @@ fn list_marker(line: &str) -> bool {
     rest.starts_with(". ") || rest.starts_with(") ")
 }
 
-/// Collapse OCR wrap, but keep list item line breaks for preview/export.
+/// Normalize spaces within each explicit line.
 pub fn cell_display_text(text: &str) -> String {
-    if looks_like_list(text) {
-        text.lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
+    text.lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn decode_html(s: &str) -> String {
@@ -704,11 +728,41 @@ mod tests {
         assert!(tex.contains("\\multirow{2}{*}{A}"), "{tex}");
         assert!(tex.contains("\\multicolumn{2}{|c|}{BC}"), "{tex}");
         assert!(tex.contains("B & C"), "{tex}");
+        assert_eq!(parse_tabular(&tex), parse_html(html));
         let md = html_to_markdown(html);
         assert!(
             md.contains("| A | BC |  |"),
             "markdown stays a flattened pipe table: {md}"
         );
+    }
+
+    #[test]
+    fn nested_table_spans_skip_only_latex_placeholders() {
+        let tex = r"\begin{tabular}{llcc}
+        \toprule
+        \multicolumn{2}{c}{\multirow{2}{*}{R\&D}} & \multicolumn{2}{c}{Digits} \\
+        \cmidrule(lr){3-4}
+        & & MNIST-M & SVHN \\
+        \midrule
+        A & & 52.72 & 27.83 \\
+        \bottomrule
+        \end{tabular}";
+        let html = latex_to_html(tex).unwrap();
+        let table = parse_html(&html).unwrap();
+        assert_eq!(
+            table.rows[0][0],
+            Cell {
+                text: "R&D".into(),
+                rowspan: 2,
+                colspan: 2
+            }
+        );
+        assert_eq!(table.rows[1].len(), 2);
+        assert_eq!(table.rows[2][1].text, "");
+        let grid = table.slot_grid();
+        assert!(grid.iter().all(|row| row.len() == 4));
+        assert_eq!(grid[1][2].origin_text(), "MNIST-M");
+        assert_eq!(parse_tabular(&table.to_latex()).unwrap(), table);
     }
 
     #[test]

@@ -20,8 +20,10 @@ const FADE: f32 = 0.2;
 const PAGE: f32 = 0.26;
 const H_GUTTER: f32 = 8.;
 
-#[derive(Clone, Copy)]
+#[derive(Default)]
 struct Preferences {
+    #[cfg(target_os = "linux")]
+    refresh: Option<Task<()>>,
     auto_hide: bool,
     reduced_motion: bool,
     contrast: Option<(Rgba, Rgba)>,
@@ -34,11 +36,39 @@ pub(super) fn reduced_motion(cx: &App) -> bool {
 }
 
 impl Preferences {
-    fn hide_at_rest(self, touch: bool) -> bool {
+    fn hide_at_rest(&self, touch: bool) -> bool {
         self.contrast.is_none() && (touch || self.auto_hide)
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn refresh_preferences(cx: &mut App) {
+    // GPUI 0.3 reports "always" on X11. Coalesce resize events before querying XSETTINGS.
+    let initial = !cx.has_global::<Preferences>();
+    let refresh = cx.spawn(async move |cx| {
+        if !initial {
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+        }
+        let setting = cx
+            .background_spawn(async { crate::desktop::overlay_scrolling() })
+            .await;
+        cx.update(|cx| {
+            let auto_hide = setting
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| cx.should_auto_hide_scrollbars());
+            if cx.global::<Preferences>().auto_hide != auto_hide {
+                cx.global_mut::<Preferences>().auto_hide = auto_hide;
+                cx.refresh_windows();
+            }
+        });
+    });
+    cx.default_global::<Preferences>().refresh = Some(refresh);
+}
+
+#[cfg(not(target_os = "linux"))]
 pub(super) fn refresh_preferences(cx: &mut App) {
     #[cfg(target_os = "windows")]
     let (reduced_motion, contrast) = windows_preferences();
@@ -352,6 +382,8 @@ impl ScrollArea {
                     window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                         if phase == DispatchPhase::Capture
                             && !ev.dragging()
+                            && window.is_window_active()
+                            && window.is_window_hovered()
                             && hit.is_hovered(window)
                         {
                             area.state.borrow_mut().active = true;
@@ -360,8 +392,15 @@ impl ScrollArea {
                     });
                     return;
                 }
-                let hovered = !window.last_input_was_touch() && hit.is_hovered(window);
+                let hovered = window.is_window_active()
+                    && window.is_window_hovered()
+                    && !window.last_input_was_touch()
+                    && hit.is_hovered(window);
                 let mut s = area.state.borrow_mut();
+                if !window.is_window_active() {
+                    s.drag = None;
+                    s.page = None;
+                }
                 let active = hovered || s.drag.is_some();
                 let offset = -bar.axis(area.handle.offset());
                 let track = view - END * 2.;
@@ -741,11 +780,7 @@ mod tests {
 
     #[test]
     fn contrast_keeps_the_bar_visible_and_touch_suppresses_idle_bars() {
-        let mut prefs = Preferences {
-            auto_hide: false,
-            reduced_motion: false,
-            contrast: None,
-        };
+        let mut prefs = Preferences::default();
         assert!(!prefs.hide_at_rest(false));
         assert!(prefs.hide_at_rest(true));
         prefs.auto_hide = true;

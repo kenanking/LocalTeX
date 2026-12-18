@@ -1,13 +1,10 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use gpui::{
     AnyElement, App, Context, EntityId, MouseButton, SharedString, canvas, div, prelude::*, px, rgb,
 };
 
 use super::main_window::MainWindow;
 use super::scroll::{Bar, h_scroll_pane, hscroll_should_center};
-use super::selectable::{PreviewSel, selectable_run, selectable_text};
+use super::selectable::{selectable_run, selectable_text};
 use super::theme;
 use super::widgets::btn;
 use crate::doc::DocStatus;
@@ -20,13 +17,30 @@ use crate::preview::{
 use crate::ui::corners::ContinuousCorners;
 use uuid::Uuid;
 
-struct TextRunSpec {
-    run_id: String,
-    block_id: String,
-    tok: String,
-    para_text: String,
-    start: usize,
-    paragraph: bool,
+const FADE: [f32; 6] = [0.62, 0.44, 0.30, 0.18, 0.09, 0.03];
+
+fn draft_text(text: String, trailing: usize) -> AnyElement {
+    if trailing >= FADE.len() {
+        return SharedString::from(text).into_any_element();
+    }
+    let mut marks = text
+        .char_indices()
+        .rev()
+        .zip(&FADE[trailing..])
+        .map(|((i, ch), &fade)| {
+            (
+                i..i + ch.len_utf8(),
+                gpui::HighlightStyle {
+                    fade_out: Some(fade),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    marks.reverse();
+    gpui::StyledText::new(text)
+        .with_highlights(marks)
+        .into_any_element()
 }
 
 #[derive(Clone, Copy)]
@@ -75,13 +89,16 @@ impl MainWindow {
         }
         let view = cx.entity_id();
         let has_derived = self.media.derived.as_ref().is_some_and(|d| d.id == doc_id);
-        let blocks = self
-            .media
-            .derived
-            .as_ref()
-            .filter(|d| d.id == doc_id && matches!(status, DocStatus::Ready))
-            .map(|d| d.preview.clone())
-            .unwrap_or_default();
+        let blocks = if let Some(frame) = &self.preview.draft {
+            frame.blocks.clone()
+        } else {
+            self.media
+                .derived
+                .as_ref()
+                .filter(|d| d.id == doc_id && matches!(status, DocStatus::Ready))
+                .map(|d| d.preview.clone())
+                .unwrap_or_default()
+        };
 
         if blocks.is_empty() {
             self.preview.sel.borrow_mut().set_flow(Vec::new());
@@ -192,22 +209,24 @@ impl MainWindow {
                 }
             });
 
-        let flow: Vec<(String, SharedString)> = blocks
-            .iter()
-            .enumerate()
-            .filter_map(|(i, block)| match block {
-                PreviewBlock::Paragraph(segs)
-                | PreviewBlock::Heading { segs, .. }
-                | PreviewBlock::Caption(segs) => {
-                    Some((format!("p-{i}"), concat_inline_segs(segs).0.into()))
-                }
-                PreviewBlock::Fallback(text) | PreviewBlock::Error { source: text, .. } => {
-                    Some((format!("f-{i}"), text.clone().into()))
-                }
-                PreviewBlock::Display { .. } | PreviewBlock::Table(_) => None,
-            })
-            .collect();
-        self.preview.sel.borrow_mut().set_flow(flow);
+        if self.preview.draft.is_none() {
+            let flow: Vec<(String, SharedString)> = blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, block)| match block {
+                    PreviewBlock::Paragraph(segs)
+                    | PreviewBlock::Heading { segs, .. }
+                    | PreviewBlock::Caption(segs) => {
+                        Some((format!("p-{i}"), concat_inline_segs(segs).0.into()))
+                    }
+                    PreviewBlock::Fallback(text) | PreviewBlock::Error { source: text, .. } => {
+                        Some((format!("f-{i}"), text.clone().into()))
+                    }
+                    PreviewBlock::Display { .. } | PreviewBlock::Table(_) => None,
+                })
+                .collect();
+            self.preview.sel.borrow_mut().set_flow(flow);
+        }
 
         for (i, block) in blocks.iter().enumerate() {
             col = col.child(self.render_preview_block(i, block, view, pane_w, font, cx));
@@ -287,7 +306,7 @@ impl MainWindow {
                     Bar::Table,
                     view,
                     (layout.width, layout.height),
-                    false,
+                    hscroll_should_center(layout.width, pane_w),
                     table_el,
                 );
                 let mut column = div()
@@ -472,6 +491,14 @@ impl MainWindow {
     ) -> AnyElement {
         let PreviewRenderContext { view, pane_w, font } = render;
         let handle = self.preview.nested_scroll(format!("d-{i}"));
+        if self.preview.draft.is_some()
+            && !handle.dragging()
+            && handle.handle.max_offset().x + handle.handle.offset().x <= px(4.)
+        {
+            handle
+                .handle
+                .set_offset(gpui::point(px((pane_w - math.width).min(0.)), px(0.)));
+        }
         let tag_w = eqno.map(Eqno::width).unwrap_or(0.0);
         let trailing = eqno.is_some() && eqno_should_trail(math.width, tag_w, pane_w);
 
@@ -563,7 +590,6 @@ impl MainWindow {
             let header = cell.header;
             let lines = segs_lines(&cell.segs);
             let stacked = lines.len() > 1;
-            let center = !stacked && (cell.numeric || cell.colspan > 1);
             let cell_id = format!("c-{i}-{}-{}", cell.row, cell.col);
             let body = if stacked {
                 let mut col = div()
@@ -594,12 +620,13 @@ impl MainWindow {
                     .top(px(cell.y))
                     .w(px(cell.w))
                     .h(px(cell.h))
-                    .px_2()
+                    .px(px(layout.pad_x))
                     .overflow_hidden()
                     .flex()
-                    .when(stacked, |d| d.flex_col().items_start().py_1())
-                    .when(!stacked, |d| d.items_center())
-                    .when(center, |d| d.justify_center())
+                    .items_center()
+                    .when(cell.wrap, |d| d.whitespace_normal())
+                    .when(!cell.wrap, |d| d.whitespace_nowrap())
+                    .when(cell.centered, |d| d.text_center().justify_center())
                     .border_b_1()
                     .border_r_1()
                     .border_color(rgb(theme::BORDER))
@@ -608,6 +635,7 @@ impl MainWindow {
                             .font_weight(gpui::FontWeight::MEDIUM)
                     })
                     .text_size(px(font.metrics().caption))
+                    .line_height(px(font.metrics().table_line))
                     .text_color(rgb(theme::INK))
                     .child(body),
             );
@@ -623,6 +651,11 @@ impl MainWindow {
         font: ContentFontSize,
         cx: &mut App,
     ) -> AnyElement {
+        let active = self.preview.draft.as_ref().is_some_and(|frame| {
+            frame.streaming_text
+                && id == format!("p-{}", frame.blocks.len() - 1)
+                && !super::scroll::reduced_motion(cx)
+        });
         if !segs_have_glyphs(segs) {
             let text = segs
                 .iter()
@@ -635,19 +668,27 @@ impl MainWindow {
             return div()
                 .w_full()
                 .min_w_0()
-                .whitespace_normal()
-                .child(selectable_text(id, text, self.preview.sel.clone()))
+                .child(if self.preview.draft.is_some() {
+                    draft_text(text, if active { 0 } else { FADE.len() })
+                } else {
+                    selectable_text(id, text, self.preview.sel.clone()).into_any_element()
+                })
                 .into_any();
         }
-        let (para_text, ranges) = concat_inline_segs(segs);
+        let selection = self
+            .preview
+            .draft
+            .is_none()
+            .then(|| concat_inline_segs(segs));
         let m = font.metrics();
+        let table_cell = id.starts_with("c-");
         let mut row = div()
             .id(SharedString::from(format!("{id}-row")))
-            .w_full()
             .min_w_0()
             .flex()
             .flex_row()
-            .flex_wrap()
+            .when(!table_cell, |d| d.w_full().flex_wrap())
+            .when(table_cell, |d| d.flex_none())
             .items_baseline()
             .when(paragraph, |d| {
                 d.text_size(px(m.body))
@@ -668,11 +709,38 @@ impl MainWindow {
         let mut before_punctuation = None;
         for (j, seg) in segs.iter().enumerate() {
             let glue = next_text_starts_with_space(segs.get(j + 1));
-            let math_on = {
-                let state = sel.borrow();
-                state
+            let math_on = selection.as_ref().is_some_and(|(para_text, ranges)| {
+                sel.borrow()
                     .span_in(&id, para_text.len())
                     .is_some_and(|r| ranges_overlap(&r, &ranges[j]))
+            });
+            let text_run = |k: usize, off: usize, tok: String| {
+                let run = div()
+                    .flex_shrink_0()
+                    .text_size(px(font_size))
+                    .line_height(px(line_h))
+                    .text_color(rgb(theme::INK));
+                if let Some((para_text, ranges)) = &selection {
+                    let run_id = SharedString::from(format!("{id}-t-{j}-{k}"));
+                    run.id(run_id.clone())
+                        .child(selectable_run(
+                            run_id,
+                            id.clone(),
+                            tok,
+                            para_text.clone(),
+                            ranges[j].start + off,
+                            sel.clone(),
+                        ))
+                        .into_any()
+                } else {
+                    let trailing = match seg {
+                        InlineSeg::Text(t) if active && j + 1 == segs.len() => {
+                            t[off + tok.len()..].chars().take(FADE.len()).count()
+                        }
+                        _ => FADE.len(),
+                    };
+                    run.child(draft_text(tok, trailing)).into_any()
+                }
             };
             match seg {
                 InlineSeg::Text(t) => {
@@ -680,18 +748,7 @@ impl MainWindow {
                         if tok.is_empty() {
                             continue;
                         }
-                        let run = self.text_run_el(
-                            TextRunSpec {
-                                run_id: format!("{id}-t-{j}-{k}"),
-                                block_id: id.clone(),
-                                tok,
-                                para_text: para_text.clone(),
-                                start: ranges[j].start + off,
-                                paragraph,
-                            },
-                            sel.clone(),
-                            font,
-                        );
+                        let run = text_run(k, off, tok);
                         row = if let Some(formula) = before_punctuation.take() {
                             row.child(
                                 div()
@@ -726,18 +783,7 @@ impl MainWindow {
                         if tok.is_empty() {
                             continue;
                         }
-                        let run = self.text_run_el(
-                            TextRunSpec {
-                                run_id: format!("{id}-t-{j}-{k}"),
-                                block_id: id.clone(),
-                                tok,
-                                para_text: para_text.clone(),
-                                start: ranges[j].start + off,
-                                paragraph,
-                            },
-                            sel.clone(),
-                            font,
-                        );
+                        let run = text_run(k, off, tok);
                         if Some(k) == last {
                             row = row.child(
                                 div()
@@ -757,7 +803,7 @@ impl MainWindow {
                     }
                 }
                 InlineSeg::Error { source, error } => {
-                    if id.starts_with("c-") {
+                    if table_cell {
                         row = row.child(div().font_family(theme::SOURCE_FONT).child(
                             selectable_text(
                                 format!("{id}-error-{j}"),
@@ -795,36 +841,6 @@ impl MainWindow {
             }
         }
         row.into_any()
-    }
-
-    fn text_run_el(
-        &self,
-        spec: TextRunSpec,
-        sel: Rc<RefCell<PreviewSel>>,
-        font: ContentFontSize,
-    ) -> impl IntoElement + use<> {
-        let m = font.metrics();
-        div()
-            .id(SharedString::from(spec.run_id.clone()))
-            .flex_shrink_0()
-            .when(spec.paragraph, |d| {
-                d.text_size(px(m.body))
-                    .line_height(px(m.body_line))
-                    .text_color(rgb(theme::INK))
-            })
-            .when(!spec.paragraph, |d| {
-                d.text_size(px(m.caption))
-                    .line_height(px(m.table_line))
-                    .text_color(rgb(theme::INK))
-            })
-            .child(selectable_run(
-                spec.run_id,
-                spec.block_id,
-                spec.tok,
-                spec.para_text,
-                spec.start,
-                sel,
-            ))
     }
 }
 

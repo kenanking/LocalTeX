@@ -71,6 +71,7 @@ impl Pipeline {
         crop: &RgbImg,
         kind: RecKind,
         timing: &mut Timing,
+        mut progress: Option<&mut super::Progress>,
     ) -> Result<RecognizeOut> {
         let tight = (kind == RecKind::Formula).then(|| imgops::crop_margin(crop));
         let crop = tight.as_ref().unwrap_or(crop);
@@ -79,7 +80,7 @@ impl Pipeline {
         } else {
             DecodeMode::Plain
         };
-        let out = self.unirec.recognize(crop, mode)?;
+        let out = self.unirec.decode(crop, mode, progress.as_deref_mut())?;
         timing.add(&out);
         if out.end == DecodeEnd::Repeated && matches!(kind, RecKind::Formula | RecKind::Text) {
             // Re-read with a margin, then with padding aligned to the encoder grid.
@@ -106,6 +107,9 @@ impl Pipeline {
                 if text.starts_with(r"\[") {
                     let body = crate::math::unwrap_formula(&text::handle_formula(text)).0;
                     if !body.is_empty() && valid_math(&body) {
+                        if let Some(s) = progress {
+                            s.correct(&out.text, &retry.text);
+                        }
                         return Ok(retry);
                     }
                 } else if kind == RecKind::Text
@@ -113,6 +117,9 @@ impl Pipeline {
                     && !text.contains(['\\', '$', '<'])
                 {
                     if plain.as_deref() == Some(text) {
+                        if let Some(s) = progress {
+                            s.correct(&out.text, &retry.text);
+                        }
                         return Ok(retry);
                     }
                     plain = Some(text.to_owned());
@@ -127,13 +134,20 @@ impl Pipeline {
                 .recognize(&imgops::pad_to_unirec_height_128(crop), DecodeMode::Plain)?;
             timing.add(&retry);
             if retry.end == DecodeEnd::Eos && only_adds_whitespace(&out.text, &retry.text) {
+                if let Some(s) = progress {
+                    s.correct(&out.text, &retry.text);
+                }
                 return Ok(retry);
             }
         }
         Ok(out)
     }
 
-    pub fn infer(&mut self, image: &mut RgbImg) -> Result<OcrResult> {
+    pub fn infer(
+        &mut self,
+        image: &mut RgbImg,
+        mut progress: Option<&mut super::Progress>,
+    ) -> Result<OcrResult> {
         let t0 = std::time::Instant::now();
         if !image.has_strokes(0..image.w) {
             return Ok(OcrResult {
@@ -173,9 +187,17 @@ impl Pipeline {
                 continue;
             };
             let cropped = crop.w < image.w || crop.h < image.h;
+            let mut stream = progress
+                .as_deref_mut()
+                .filter(|_| matches!(kind, RecKind::Text | RecKind::Formula | RecKind::Table));
+            if let Some(s) = &mut stream {
+                s.begin(base, region.coord);
+            }
             let out = if n_layout == 1 && cropped && kind == RecKind::Table {
                 // A LaTeX matrix would be discarded by the HTML table extractor.
-                let out = self.unirec.recognize(&crop, DecodeMode::TableProbe)?;
+                let out =
+                    self.unirec
+                        .decode(&crop, DecodeMode::TableProbe, stream.as_deref_mut())?;
                 timing.add(&out);
                 if out.end == DecodeEnd::Matrix {
                     retry_whole = true;
@@ -183,7 +205,7 @@ impl Pipeline {
                 }
                 out
             } else {
-                self.recognize_region(&crop, kind, &mut timing)?
+                self.recognize_region(&crop, kind, &mut timing, stream.as_deref_mut())?
             };
             if n_layout == 1
                 && kind == RecKind::FormulaNumber
@@ -203,10 +225,14 @@ impl Pipeline {
             if out.end != DecodeEnd::Repeated {
                 conf.add(out.p_sum, out.p_n, region.score, region.coord);
             }
+            let processed = postprocess(kind, out.text);
+            if let Some(s) = stream {
+                s.finish(&processed);
+            }
             pending.push(Some(PendingRec {
                 base,
                 coord: region.coord,
-                text: postprocess(kind, out.text),
+                text: processed,
             }));
         }
 
@@ -257,9 +283,16 @@ impl Pipeline {
             let crop = (n_layout == 0)
                 .then(|| imgops::crop_margin(image))
                 .filter(|crop| crop.w <= image.w / 2 && crop.h <= image.h / 2);
-            let out =
-                self.recognize_region(crop.as_ref().unwrap_or(image), RecKind::Text, &mut timing)?;
             let coord = [0.0, 0.0, image.w as f32, image.h as f32];
+            if let Some(s) = &mut progress {
+                s.begin("text", coord);
+            }
+            let out = self.recognize_region(
+                crop.as_ref().unwrap_or(image),
+                RecKind::Text,
+                &mut timing,
+                progress.as_deref_mut(),
+            )?;
             conf = ConfAcc::default();
             if out.end == DecodeEnd::Eos
                 && let Some(block) = whole_image_block(out.text, coord, fallback_tag)
@@ -283,7 +316,14 @@ impl Pipeline {
             blocks.push(block);
         }
         for block in &mut blocks {
+            let before = progress.as_ref().map(|_| block.text.clone());
             repair::repair(block);
+            if let Some(before) = before
+                && before != block.text
+                && let Some(s) = &mut progress
+            {
+                s.correct(&before, &block.text);
+            }
         }
         let elapsed_s = t0.elapsed().as_secs_f32();
         let meta = conf

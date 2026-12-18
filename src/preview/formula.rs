@@ -32,6 +32,23 @@ fn ink(c: Color) -> Hsla {
     .into()
 }
 
+// These KaTeX faces declare the same style as their upright counterparts.
+// Keep them out of family matching and draw their exact outlines instead.
+fn outline_only(face: &str) -> bool {
+    matches!(face, "Main-Italic" | "Main-BoldItalic" | "SansSerif-Italic")
+}
+
+pub(crate) fn math_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
+    mathglyph::FONT_FILES
+        .iter()
+        .filter(|file| {
+            let face = file.trim_start_matches("KaTeX_").trim_end_matches(".ttf");
+            !outline_only(face)
+        })
+        .filter_map(|file| mathglyph::font_bytes(file))
+        .collect()
+}
+
 fn math_font(name: &str) -> Font {
     let (family, style) = name.split_once('-').unwrap_or((name, ""));
     let mut font = match family {
@@ -63,8 +80,11 @@ impl Formula {
                     char_code,
                     color,
                 } => {
-                    // GPUI skips symbol faces without an 'm'. Resolve their outlines off-thread.
-                    if !mathglyph::katex_has_m_glyph(font)
+                    // Font fallback can substitute unrelated glyphs for KaTeX private-use
+                    // symbols (e.g. the negation slash). GPUI also skips faces without 'm'.
+                    if (outline_only(font)
+                        || (0xe000..=0xf8ff).contains(&char_code)
+                        || !mathglyph::katex_has_m_glyph(font))
                         && let Some(path) = mathglyph::katex_glyph_outline(font, char_code)
                     {
                         return Item::Path(at(x, y), em(scale), path, true, ink(color));
@@ -190,5 +210,54 @@ impl Formula {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn katex_regular_and_italic_faces_do_not_compete() {
+        let fonts = math_fonts();
+        for face in [
+            "Main-Regular",
+            "Main-Bold",
+            "SansSerif-Regular",
+            "Math-Italic",
+            "Math-BoldItalic",
+        ] {
+            let bytes = mathglyph::font_bytes(&format!("KaTeX_{face}.ttf")).unwrap();
+            assert!(fonts.contains(&bytes), "{face}");
+        }
+        for face in ["Main-Italic", "Main-BoldItalic", "SansSerif-Italic"] {
+            let bytes = mathglyph::font_bytes(&format!("KaTeX_{face}.ttf")).unwrap();
+            assert!(!fonts.contains(&bytes), "{face}");
+            assert!(mathglyph::katex_glyph_outline(face, 'w' as u32).is_some());
+        }
+    }
+
+    #[test]
+    fn text_and_equation_numbers_stay_upright_while_variables_are_italic() {
+        let layout = mathglyph::layout(r"x\text{where}(3)-\textit{w}", true).unwrap();
+        let formula = Formula::new(&layout, 18.);
+        let mut regular = String::new();
+        let mut variables = String::new();
+        let mut outlines = 0;
+        for item in formula.items.iter() {
+            match item {
+                Item::Glyph(_, _, text, run) if run.font == gpui::font("KaTeX_Main") => {
+                    regular.push_str(text)
+                }
+                Item::Glyph(_, _, text, run) if run.font == gpui::font("KaTeX_Math").italic() => {
+                    variables.push_str(text)
+                }
+                Item::Path(..) => outlines += 1,
+                _ => panic!("unexpected math item: {item:?}"),
+            }
+        }
+        assert_eq!(regular, "where(3)−");
+        assert_eq!(variables, "x");
+        assert_eq!(outlines, 1);
     }
 }

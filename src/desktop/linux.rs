@@ -353,6 +353,54 @@ fn intern(conn: &impl x11rb::connection::Connection, name: &str) -> anyhow::Resu
     Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom)
 }
 
+pub(crate) fn overlay_scrolling() -> anyhow::Result<Option<bool>> {
+    use x11rb::protocol::xproto::ConnectionExt;
+    let (conn, screen) = x11rb::connect(None)?;
+    let selection = intern(&conn, &format!("_XSETTINGS_S{screen}"))?;
+    let owner = conn.get_selection_owner(selection)?.reply()?.owner;
+    if owner == x11rb::NONE {
+        return Ok(None);
+    }
+    let atom = intern(&conn, "_XSETTINGS_SETTINGS")?;
+    let reply = conn
+        .get_property(false, owner, atom, atom, 0, 65536)?
+        .reply()?;
+    Ok(parse_overlay_scrolling(&reply.value))
+}
+
+// XSETTINGS strings are padded to four bytes. The manager supplies its byte order.
+fn parse_overlay_scrolling(data: &[u8]) -> Option<bool> {
+    let u32_at: fn([u8; 4]) -> u32 = match *data.first()? {
+        0 => u32::from_le_bytes,
+        1 => u32::from_be_bytes,
+        _ => return None,
+    };
+    let mut rest = data.get(12..)?;
+    for _ in 0..u32_at(data[8..12].try_into().ok()?) {
+        let kind = *rest.first()?;
+        let len = *rest.get(2..)?.first_chunk()?;
+        let len = if data[0] == 0 {
+            u16::from_le_bytes(len)
+        } else {
+            u16::from_be_bytes(len)
+        } as usize;
+        let name = rest.get(4..4 + len)?;
+        rest = rest.get(8 + len.next_multiple_of(4)..)?;
+        let value = u32_at(*rest.first_chunk()?);
+        if kind == 0 && name == b"Gtk/OverlayScrolling" {
+            return Some(value != 0);
+        }
+        let size = match kind {
+            0 => 4,
+            1 => 4 + value.checked_next_multiple_of(4)? as usize,
+            2 => 8,
+            _ => return None,
+        };
+        rest = rest.get(size..)?;
+    }
+    None
+}
+
 fn our_window(conn: &impl x11rb::connection::Connection, root: u32) -> anyhow::Result<Option<u32>> {
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
     let net_client_list = intern(conn, "_NET_CLIENT_LIST")?;
@@ -429,6 +477,21 @@ fn main_window_hidden_on(conn: &impl x11rb::connection::Connection, root: u32) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overlay_scrolling_follows_xsettings_and_skips_other_types() {
+        use super::parse_overlay_scrolling;
+        let mut data = b"\0\0\0\0\0\0\0\0\x03\0\0\0".to_vec();
+        data.extend_from_slice(b"\x01\0\x03\0Key\0\0\0\0\0\x01\0\0\0x\0\0\0");
+        data.extend_from_slice(b"\x02\0\x04\0Tint\0\0\0\0");
+        data.extend_from_slice(&[0; 8]);
+        data.extend_from_slice(b"\0\0\x14\0Gtk/OverlayScrolling\0\0\0\0");
+        assert_eq!(parse_overlay_scrolling(&data), None);
+        data.extend_from_slice(&1_u32.to_le_bytes());
+        assert_eq!(parse_overlay_scrolling(&data), Some(true));
+        let always = b"\x01\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x14Gtk/OverlayScrolling\0\0\0\0\0\0\0\0";
+        assert_eq!(parse_overlay_scrolling(always), Some(false));
+    }
+
     #[test]
     fn iconify_does_not_poke_gpui_xid() {
         let src = include_str!("linux.rs");

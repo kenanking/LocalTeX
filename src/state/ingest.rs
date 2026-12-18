@@ -5,7 +5,7 @@ use gpui::{AppContext, Context};
 use image::RgbaImage;
 use uuid::Uuid;
 
-use crate::doc::{DocStatus, Document, ImageSlot};
+use crate::doc::{BlockKind, DocStatus, Document, ImageSlot};
 use crate::i18n::t;
 use crate::identity::APP_SLUG;
 use crate::ocr::packs::Pack;
@@ -266,17 +266,73 @@ impl AppState {
         let size = (image.width(), image.height());
         let engine = self.engine.clone().expect("models inspected");
         let store = self.store();
+        let revision = self.library.get(id).expect("loaded image").revision;
+        let stream = (ink.is_none()
+            && self
+                .intake
+                .as_ref()
+                .is_none_or(|batch| batch.counts().single_image())
+            && self.selected() == Some(id)
+            && self.main_window_visible())
+        .then(|| self.main_window.handle())
+        .flatten();
+        let mut progress = None;
+        let mut preview_task = None;
+        if let Some(window) = stream {
+            let (tx, rx) = crate::ocr::Progress::channel();
+            progress = Some(tx);
+            let font = self.prefs.content_font;
+            let reading_width = self.prefs.reading_width;
+            let text = gpui::WindowTextSystem::new(cx.text_system().clone());
+            preview_task = Some(cx.spawn(async move |_, cx| {
+                let mut preview = crate::preview::LivePreview::new(text, reading_width);
+                while let Ok(draft) = rx.recv().await {
+                    let (cache, blocks, streaming_text, correction) = cx
+                        .background_spawn(async move {
+                            let blocks = preview.update(&draft, font);
+                            let streaming_text = draft
+                                .partial
+                                .as_ref()
+                                .is_some_and(|b| b.kind == BlockKind::Text);
+                            (preview, blocks, streaming_text, draft.correction)
+                        })
+                        .await;
+                    preview = cache;
+                    let Some(blocks) = blocks else { continue };
+                    let _ = window.update(cx, |view, _, cx| {
+                        view.show_draft(id, revision, blocks, streaming_text, correction, cx)
+                    });
+                }
+            }));
+        }
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, correction) = cx
                 .background_spawn(async move {
-                    let traces = resolve_ink_traces(ink, store.as_ref().map(|s| s.load_ink(id)))?;
-                    if let Some(traces) = traces {
-                        engine.recognize_ink(traces.as_ref(), size)
-                    } else {
-                        engine.recognize(image.as_ref())
-                    }
+                    let result = (|| {
+                        let traces =
+                            resolve_ink_traces(ink, store.as_ref().map(|s| s.load_ink(id)))?;
+                        if let Some(traces) = traces {
+                            engine.recognize_ink(traces.as_ref(), size)
+                        } else {
+                            engine.recognize(image.as_ref(), progress.as_mut())
+                        }
+                    })();
+                    let correction = progress
+                        .as_ref()
+                        .and_then(|s| s.correction())
+                        .map(str::to_owned);
+                    (result, correction)
                 })
                 .await;
+            drop(preview_task);
+            if let Some(window) = stream
+                && let Some(change) = correction
+                && result.is_ok()
+            {
+                let _ = window.update(cx, |view, _, cx| {
+                    view.flash_correction(id, revision, change, cx)
+                });
+            }
             if let Err(err) = this.update(cx, |this, cx| {
                 if this.is_shutting_down() {
                     this.ocr.finish(id);

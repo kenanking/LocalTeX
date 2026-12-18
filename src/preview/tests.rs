@@ -7,6 +7,7 @@ fn dummy_derived(id: Uuid) -> DocDerived {
         inline_delim: InlineDelim::Dollar,
         block_delim: BlockDelim::Dollars,
         content_font: ContentFontSize::Medium,
+        reading_width: ReadingWidth::default(),
         preview: Arc::from([]),
         copy_rows: Vec::new(),
     }
@@ -26,7 +27,7 @@ fn derived_rejects_another_document_and_older_revision() {
 fn invalid_display_preserves_engine_error_and_other_blocks() {
     let source = "Before\n\n$$\\frac{$$\n\nAfter\n\n$$x+1$$";
     let blocks = crate::source::parse_source(source, &Prefs::default()).unwrap();
-    let preview = document_preview_with_font(&blocks, ContentFontSize::Medium);
+    let preview = document_preview(&blocks);
     let engine_error = latex_to_math(r"\frac{", true, 18.).unwrap_err().to_string();
     assert!(preview.iter().any(|block| matches!(block, PreviewBlock::Error { source, error } if source.contains(r"\frac{") && error == &engine_error)));
     assert!(
@@ -438,10 +439,163 @@ fn section_title_is_heading_not_paragraph() {
 }
 
 #[test]
+fn short_table_headers_fit_with_padding_and_border_in_both_previews() {
+    let table = table::parse_html(
+        "<table><tr><td>Method</td><td>SW R50</td><td>DW R50</td><td>MNIST-M</td></tr></table>",
+    )
+    .unwrap();
+    let text = test_text_system();
+    for font in [
+        ContentFontSize::Small,
+        ContentFontSize::Medium,
+        ContentFontSize::Large,
+    ] {
+        let size = gpui::px(font.metrics().caption);
+        let mut run = gpui::TextRun {
+            len: "DW R50".len(),
+            ..Default::default()
+        };
+        run.font.weight = gpui::FontWeight::MEDIUM;
+        let width = text.layout_line("DW R50", size, &[run], None).width;
+        for partial in [true, false] {
+            let layout = table_layout::table_preview_layout(&table, font, 720., partial, &text);
+            assert!(layout.cells[2].w - 16. - 1. >= f32::from(width));
+            assert_eq!(layout.cells[2].h, 28.);
+            assert!(layout.cells.iter().all(|cell| !cell.wrap));
+        }
+    }
+}
+
+#[test]
+fn table_gives_spare_width_to_method_and_wraps_only_when_needed() {
+    let table = table::parse_html(r"<table>
+        <tr><td>Method</td><td>MNIST-M</td><td>SVHN</td></tr>
+        <tr><td>RSDA (Volpi &amp; Murino, 2019)+ASR (Fan et al., 2021)</td><td>80.80</td><td>52.80</td></tr>
+        <tr><td>ERM</td><td>52.72</td><td>27.83</td></tr></table>").unwrap();
+    let text = test_text_system();
+    for partial in [true, false] {
+        let layout = |width| {
+            table_layout::table_preview_layout(
+                &table,
+                ContentFontSize::Medium,
+                width,
+                partial,
+                &text,
+            )
+        };
+        let wide = layout(720.);
+        assert!(wide.cells[0].w > 220.);
+        assert!(wide.cells.iter().all(|c| !c.wrap && c.h == 28.));
+        let narrow = layout(320.);
+        assert!(narrow.width <= 320.);
+        assert_eq!(wide.cells[1].w, narrow.cells[1].w);
+        assert!(!narrow.cells[1].wrap && narrow.cells[1].centered);
+        assert!(narrow.cells[3].wrap && narrow.cells[3].h > 28.);
+        assert_eq!(narrow.cells[3].h, narrow.cells[4].h);
+        assert_eq!(narrow.cells[6].y, narrow.cells[3].y + narrow.cells[3].h);
+    }
+}
+
+#[test]
+fn table_centers_measurements_and_missing_values_without_changing_source() {
+    let table = table::parse_html(
+        r#"<table>
+        <tr><td rowspan="2">Method</td><td colspan="2">Scores</td></tr>
+        <tr><td>10-shot</td><td>20-shot</td><td>Mean recall</td></tr>
+        <tr><td>$a \pm b$</td><td>79.8 $\pm$ 1.2</td><td>-</td><td>27.15</td></tr>
+        <tr><td>B</td><td>89.3 ± 1.1</td><td>45.3 $\uparrow$ 2.9</td><td>29.96</td></tr></table>"#,
+    )
+    .unwrap();
+    let text = test_text_system();
+    for partial in [true, false] {
+        let layout = table_layout::table_preview_layout(
+            &table,
+            ContentFontSize::Medium,
+            720.,
+            partial,
+            &text,
+        );
+        let summary = layout
+            .cells
+            .iter()
+            .find(|c| cell_plain(c) == "Mean recall")
+            .unwrap();
+        assert_eq!((summary.row, summary.col, summary.rowspan), (0, 3, 2));
+        assert_eq!(summary.h, layout.cells[0].h);
+        assert!(layout.cells.iter().all(|c| c.centered == (c.col > 0)));
+        assert!(
+            layout
+                .cells
+                .iter()
+                .any(|c| matches!(&c.segs[..], [InlineSeg::Math { tex, .. }] if tex == r"a \pm b"))
+        );
+        assert!(
+            layout
+                .cells
+                .iter()
+                .any(|c| cell_plain(c) == "79.8\u{202f}±\u{202f}1.2")
+        );
+        assert!(
+            layout
+                .cells
+                .iter()
+                .any(|c| cell_plain(c) == "45.3\u{202f}↑\u{202f}2.9")
+        );
+    }
+    assert_eq!(table.rows[1][2].text, "Mean recall");
+    assert_eq!(table.rows[2][1].text, r"79.8 $\pm$ 1.2");
+}
+
+#[test]
+fn table_tightens_padding_before_scrolling() {
+    let table =
+        table::parse_html("<table><tr><th>A</th><th>B</th><th>C</th><th>D</th></tr></table>")
+            .unwrap();
+    let layout = table_layout::table_preview_layout(
+        &table,
+        ContentFontSize::Medium,
+        200.,
+        false,
+        &test_text_system(),
+    );
+    assert!(layout.width <= 200.);
+    assert!(layout.cells.iter().all(|c| !c.wrap));
+}
+
+#[test]
+fn table_preserves_nested_merges_and_intentional_line_breaks() {
+    let src = r"\begin{tabular}{llcc}
+        \multicolumn{2}{c}{\multirow{2}{*}{Method}} & \multicolumn{2}{c}{Digits} \\
+        \cline{3-4} & & \shortstack{Test\\set} & MNIST-M \\
+        A & B & 52.72 & 27.83 \\
+        \end{tabular}";
+    let blocks = crate::source::parse_source(src, &Prefs::default()).unwrap();
+    let preview = document_preview(&blocks);
+    let [PreviewBlock::Table(layout)] = preview.as_slice() else {
+        panic!()
+    };
+    let cells = &layout.cells;
+    assert_eq!(cells.len(), 8);
+    assert_eq!((cells[0].rowspan, cells[0].colspan), (2, 2));
+    assert_eq!(cells[0].h, cells[1].h + cells[2].h);
+    assert_eq!(cells[0].w, cells[4].w + cells[5].w);
+    assert_eq!(cells[2].x, cells[1].x);
+    assert_eq!(segs_lines(&cells[2].segs).len(), 2);
+    assert_eq!(cells[2].h, 44.);
+    assert_eq!(cells[3].x + cells[3].w, layout.width);
+}
+
+#[test]
 fn table_list_cell_keeps_item_breaks() {
     let html = "<table><tr><td>- one\n- two</td></tr></table>";
     let table = table::parse_html(html).unwrap();
-    let layout = table_layout::table_preview_layout(&table, ContentFontSize::Medium);
+    let layout = table_layout::table_preview_layout(
+        &table,
+        ContentFontSize::Medium,
+        720.,
+        false,
+        &test_text_system(),
+    );
     assert_eq!(layout.cells.len(), 1);
     let lines = segs_lines(&layout.cells[0].segs);
     assert_eq!(lines.len(), 2, "got {lines:?}");
@@ -596,7 +750,13 @@ fn preview_layout_merges_header_spans() {
 <tr><td>OpenCLIP</td><td>ViT-B/32</td><td>11.1</td><td>22.2</td><td>33.3</td></tr>
 </table>"#;
     let t = table::parse_html(html).unwrap();
-    let lay = table_layout::table_preview_layout(&t, ContentFontSize::Medium);
+    let lay = table_layout::table_preview_layout(
+        &t,
+        ContentFontSize::Medium,
+        720.,
+        false,
+        &test_text_system(),
+    );
     let method = lay
         .cells
         .iter()
@@ -666,7 +826,7 @@ fn preview_layout_merges_header_spans() {
         lay.cells
             .iter()
             .find(|c| cell_plain(c) == "11.1")
-            .is_some_and(|c| c.numeric)
+            .is_some_and(|c| c.centered)
     );
 }
 

@@ -11,6 +11,12 @@ pub struct IntakeCounts {
     pub skipped: usize,
 }
 
+impl IntakeCounts {
+    pub fn single_image(self) -> bool {
+        self.images == 1 && self.skipped == 0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntakeWork {
     Waiting,
