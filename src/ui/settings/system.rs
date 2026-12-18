@@ -3,16 +3,17 @@ use gpui::{
     relative, rgb, svg,
 };
 
-use super::super::icon_motion::IconButton;
 use super::super::theme;
-use super::super::tooltip::{Group, Tip, Tooltip};
+use super::super::tooltip::Group;
 use super::super::transfers::{bar, link, mb, model_button, model_name, phase_label, problem_hint};
-use super::super::widgets::{Control, IconKind, section_label, settings_card, settings_group};
+use super::super::widgets::{
+    Control, IconKind, ghost_btn, section_label, settings_card, settings_group,
+};
 use super::SettingsPane;
 use crate::download::Phase;
 use crate::i18n::t;
 use crate::ocr::packs::{Pack, pack_date};
-use crate::ocr::{ModelInfo, ModelManifestState, ModelRuntimeState};
+use crate::ocr::{ModelManifestState, ModelRuntimeState};
 use crate::state::AppState;
 use crate::state::ModelCheck;
 use crate::sysmon::{SysSnapshot, fmt_bytes, fmt_used_total};
@@ -125,13 +126,7 @@ pub(super) fn system_page(
         }))
 }
 
-pub(super) fn model_group(
-    settings: Entity<SettingsPane>,
-    state: Entity<AppState>,
-    expanded: bool,
-    window: &mut Window,
-    cx: &gpui::App,
-) -> AnyElement {
+pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement {
     let models = &state.read(cx).models;
     let Some(info) = &models.info else {
         return settings_group(
@@ -142,43 +137,112 @@ pub(super) fn model_group(
     };
     let installed = Pack::ALL.iter().filter(|&&p| models.available(p)).count();
     let check = models.check;
-    let hint = t(match check {
-        _ if !models.managed() => "model.custom",
-        ModelCheck::Checking => "model.checking_updates",
-        ModelCheck::Failed => "model.check_failed",
-        ModelCheck::Checked if models.jobs.iter().any(|j| j.update) => "model.update_found",
-        ModelCheck::Checked => "model.current",
-        _ if installed == 2 => "model.reused",
-        _ => "model.local",
-    });
-    let rows = Pack::ALL
+    let hint = match check {
+        _ if !models.managed() => Some(t("model.custom")),
+        ModelCheck::Checking => Some(t("model.checking_updates")),
+        ModelCheck::Failed => Some(t("model.check_failed")),
+        ModelCheck::Checked if models.jobs.iter().any(|j| j.update) => {
+            Some(t("model.update_found"))
+        }
+        ModelCheck::Checked => Some(t("model.current")),
+        _ => None,
+    };
+    let mut rows: Vec<AnyElement> = Pack::ALL
         .into_iter()
         .map(|pack| {
             let job = models.job(pack);
             let have = models.available(pack);
             let phase = job.transfer.phase;
-            let (name, icon, hint_key) = match pack {
-                Pack::Screen => ("OpenDoc", IconKind::Corners, "model.screen_use"),
-                Pack::Ink => ("Handwriting", IconKind::Draw, "model.ink_use"),
+            let (name, icon, hint_key, declared, observed, runtime, detail) = match pack {
+                Pack::Screen => (
+                    "OpenDoc",
+                    IconKind::Corners,
+                    "model.screen_use",
+                    info.opendoc_pack(),
+                    info.opendoc_observed_pack(),
+                    info.opendoc_runtime(),
+                    info.opendoc_runtime_detail(),
+                ),
+                Pack::Ink => (
+                    "Handwriting",
+                    IconKind::Draw,
+                    "model.ink_use",
+                    info.handwriting_pack(),
+                    info.handwriting_observed_pack(),
+                    info.handwriting_runtime(),
+                    info.handwriting_runtime_detail(),
+                ),
             };
-            let version = info.pack_id(pack).filter(|_| have).map(model_version);
+            let pack_id = info.pack_id(pack).filter(|_| have);
+            let version = pack_id.map(model_version);
             let mut subtitle = format!("{name} · {}", version.unwrap_or_else(|| t(hint_key)));
+            if let Some(hash) = pack_id.and_then(pack_short_hash) {
+                subtitle.push_str(&format!(" · {hash}"));
+            }
             if job.update {
                 subtitle.push_str(&format!(" → {}", model_version(&job.target.id)));
             }
+            let verified = phase == Phase::Idle
+                && !job.update
+                && have
+                && runtime == ModelRuntimeState::Verified;
             let (label, color) = match phase {
                 Phase::Idle if job.update => (t("model.update_available"), theme::ACCENT),
-                Phase::Idle if have => (t("model.installed"), theme::OK),
+                Phase::Idle if have => match runtime {
+                    ModelRuntimeState::Verified => (t("model.verified"), theme::MUTED),
+                    ModelRuntimeState::Mismatch => (t("model.mismatch"), theme::DANGER),
+                    ModelRuntimeState::Declared => (t("model.declared"), theme::MUTED),
+                    ModelRuntimeState::Checking => (t("model.checking"), theme::MUTED),
+                    ModelRuntimeState::Unstamped => (t("model.unstamped"), theme::MUTED),
+                },
                 Phase::Idle => (String::new(), theme::MUTED),
                 Phase::Failed(_) => (phase_label(phase), theme::DANGER),
                 Phase::Paused => (phase_label(phase), theme::MUTED),
                 _ => (phase_label(phase), theme::ACCENT),
             };
             let size = if have && !job.update {
-                rust_i18n::t!("model.occupies", size = mb(info.bytes[pack as usize])).into_owned()
+                mb(info.bytes[pack as usize])
             } else {
                 mb(job.target.size)
             };
+            let identity = pack_identity(have, declared, observed);
+            let tip = pack_tooltip(&identity, detail);
+            let text_col = div()
+                .id(SharedString::from(format!("model-row-{}", pack.name())))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(theme::TEXT))
+                                .child(model_name(pack)),
+                        )
+                        .when(verified, |d| {
+                            d.child(
+                                svg()
+                                    .path(IconKind::Check.asset_path())
+                                    .size(px(12.))
+                                    .text_color(rgb(theme::OK)),
+                            )
+                        })
+                        .child(status_text(label, color)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .text_ellipsis()
+                        .child(subtitle),
+                );
             div()
                 .flex()
                 .flex_col()
@@ -190,7 +254,7 @@ pub(super) fn model_group(
                         .flex()
                         .items_center()
                         .w_full()
-                        .min_h(px(46.))
+                        .min_h(px(40.))
                         .gap_3()
                         .child(
                             div()
@@ -198,55 +262,23 @@ pub(super) fn model_group(
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .size(px(32.))
+                                .size(px(30.))
                                 .bg(rgb(theme::BG_RAISED))
                                 .border_1()
-                                .border_color(rgb(theme::BORDER))
-                                .continuous(theme::RADIUS_CONTROL)
+                                .border_color(gpui::rgba(0x14141314))
+                                .continuous(px(7.))
                                 .child(
                                     svg()
                                         .path(icon.asset_path())
-                                        .size(px(18.))
+                                        .size(px(16.))
                                         .text_color(rgb(theme::TEXT)),
                                 ),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(rgb(theme::TEXT))
-                                                .child(model_name(pack)),
-                                        )
-                                        .when(color == theme::OK, |d| {
-                                            d.child(
-                                                svg()
-                                                    .path(IconKind::Check.asset_path())
-                                                    .size(px(12.))
-                                                    .text_color(rgb(color)),
-                                            )
-                                        })
-                                        .child(status_text(label, color)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(theme::MUTED))
-                                        .text_ellipsis()
-                                        .child(subtitle),
-                                ),
-                        )
+                        .child(if have {
+                            Control::info(text_col, Group::Models, tip).into_any_element()
+                        } else {
+                            text_col.into_any_element()
+                        })
                         .when(phase == Phase::Idle && (have || models.managed()), |d| {
                             d.child(div().text_xs().text_color(rgb(theme::MUTED)).child(size))
                         })
@@ -270,43 +302,66 @@ pub(super) fn model_group(
                 .into_any_element()
         })
         .collect();
-    let (progress, details) =
-        super::motion::disclosure("model-disclosure", expanded, window, cx, || {
-            let manifest = t(match info.manifest() {
-                ModelManifestState::Loaded => "model.manifest_loaded",
-                ModelManifestState::Missing => "model.manifest_missing",
-                ModelManifestState::Invalid => "model.manifest_invalid",
-            });
-            let mut details = div()
+
+    let manifest = t(match info.manifest() {
+        ModelManifestState::Loaded => "model.manifest_loaded",
+        ModelManifestState::Missing => "model.manifest_missing",
+        ModelManifestState::Invalid => "model.manifest_invalid",
+    });
+    for pack in Pack::ALL {
+        if pack == Pack::Ink && info.root(pack) == info.root(Pack::Screen) {
+            continue;
+        }
+        let root_path = info.root(pack).to_path_buf();
+        let path_str = root_path.display().to_string();
+        rows.push(
+            div()
                 .flex()
-                .flex_col()
-                .px_1()
+                .items_center()
                 .gap_2()
-                .min_w_0()
-                .child(model_pack_list(info));
-            for pack in Pack::ALL {
-                if pack == Pack::Ink && info.root(pack) == info.root(Pack::Screen) {
-                    continue;
-                }
-                let path = info.root(pack).display().to_string();
-                details = details.child(
-                    div()
-                        .id(SharedString::from(format!("path-{}", pack.name())))
-                        .text_xs()
-                        .text_color(rgb(theme::MUTED))
-                        .text_ellipsis()
-                        .child(path.clone())
-                        .map(|d| Control::info(d, Group::Path, format!("{manifest} · {path}"))),
-                );
-            }
-            details
-        });
+                .mx(px(-15.))
+                .my(px(-13.))
+                .px(px(15.))
+                .py(px(8.))
+                .bg(gpui::rgba(0xeae8e27a))
+                .child(
+                    svg()
+                        .path(IconKind::Folder.asset_path())
+                        .size(px(13.))
+                        .flex_shrink_0()
+                        .text_color(rgb(theme::MUTED)),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(Control::info(
+                        div()
+                            .id(SharedString::from(format!("path-{}", pack.name())))
+                            .text_xs()
+                            .font_family(theme::SOURCE_FONT)
+                            .text_color(rgb(theme::MUTED))
+                            .text_ellipsis()
+                            .child(path_str.clone()),
+                        Group::Path,
+                        format!("{manifest} · {path_str}"),
+                    )),
+                )
+                .child(ghost_btn(
+                    SharedString::from(format!("open-models-{}", pack.name())),
+                    t("model.open_folder"),
+                    true,
+                    move |_, cx| {
+                        cx.reveal_path(&root_path);
+                    },
+                ))
+                .into_any_element(),
+        );
+    }
+
     div()
         .flex()
         .flex_col()
         .w_full()
         .min_w_0()
-        .gap_1()
+        .gap_2()
         .child(
             div()
                 .flex()
@@ -332,33 +387,33 @@ pub(super) fn model_group(
                     },
                 ),
         )
-        .child(settings_card(rows))
         .child(
             div()
-                .mt_1()
-                .px_1()
-                .text_xs()
-                .text_color(rgb(if check == ModelCheck::Failed {
-                    theme::DANGER
-                } else {
-                    theme::MUTED
-                }))
-                .child(hint),
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .continuous(theme::RADIUS_CARD)
+                .child(settings_card(rows)),
         )
-        .child(div().flex().child(super::disclosure_button(
-            "model-details",
-            t("model.details"),
-            progress,
-            theme::MUTED,
-            move |_, cx| {
-                settings.update(cx, |s, cx| {
-                    s.models_expanded = !s.models_expanded;
-                    cx.notify();
-                });
-            },
-        )))
-        .children(details)
+        .when_some(hint, |d, text| {
+            d.child(
+                div()
+                    .px_1()
+                    .text_xs()
+                    .text_color(rgb(if check == ModelCheck::Failed {
+                        theme::DANGER
+                    } else {
+                        theme::MUTED
+                    }))
+                    .child(text),
+            )
+        })
         .into_any_element()
+}
+
+fn pack_short_hash(id: &str) -> Option<&str> {
+    let tail = id.rsplit('_').next()?;
+    ((6..=12).contains(&tail.len()) && tail.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tail)
 }
 
 fn model_version(id: &str) -> String {
@@ -367,115 +422,6 @@ fn model_version(id: &str) -> String {
     } else {
         id.to_owned()
     }
-}
-
-fn model_pack_list(models: &ModelInfo) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .w_full()
-        .min_w_0()
-        .child(pack_line(
-            "pack-opendoc",
-            "OpenDoc",
-            models.opendoc_available(),
-            models.opendoc_pack(),
-            models.opendoc_observed_pack(),
-            models.opendoc_runtime(),
-            models.opendoc_runtime_detail(),
-        ))
-        .child(pack_line(
-            "pack-handwriting",
-            "Handwriting",
-            models.handwriting_available(),
-            models.handwriting_pack(),
-            models.handwriting_observed_pack(),
-            models.handwriting_runtime(),
-            models.handwriting_runtime_detail(),
-        ))
-        .into_any_element()
-}
-
-fn pack_line(
-    id: &'static str,
-    name: &'static str,
-    available: bool,
-    declared: Option<&str>,
-    observed: Option<&str>,
-    runtime: ModelRuntimeState,
-    detail: Option<&str>,
-) -> impl IntoElement + use<> {
-    let (label, color) = if !available {
-        (t("settings.missing"), theme::DANGER)
-    } else {
-        (
-            t(match runtime {
-                ModelRuntimeState::Declared => "model.declared",
-                ModelRuntimeState::Checking => "model.checking",
-                ModelRuntimeState::Verified => "model.verified",
-                ModelRuntimeState::Unstamped => "model.unstamped",
-                ModelRuntimeState::Mismatch => "model.mismatch",
-            }),
-            match runtime {
-                ModelRuntimeState::Verified => theme::OK,
-                ModelRuntimeState::Mismatch => theme::DANGER,
-                ModelRuntimeState::Declared
-                | ModelRuntimeState::Checking
-                | ModelRuntimeState::Unstamped => theme::WARN,
-            },
-        )
-    };
-    let identity = pack_identity(available, declared, observed);
-    let tip = SharedString::from(pack_tooltip(&identity, detail));
-    let text = gpui::StyledText::new(identity.clone());
-    let layout = text.layout().clone();
-    let has_detail = detail.is_some_and(|s| !s.is_empty());
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_2()
-        .w_full()
-        .min_w_0()
-        .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-        .child(
-            div()
-                .w(px(92.))
-                .flex_shrink_0()
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
-                .child(name),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_ellipsis()
-                .text_xs()
-                .font_family("monospace")
-                .text_color(rgb(theme::MUTED))
-                .child(text),
-        )
-        .child(status_text(label, color))
-        .map(|d| {
-            if !has_detail && !available {
-                return d.into_any_element();
-            }
-            IconButton::plain(
-                d.role(gpui::Role::Group)
-                    .aria_label(name)
-                    .aria_description(tip.clone())
-                    .focus_visible(theme::focus_ring),
-                true,
-            )
-            .tip(Tip::new(Group::Models, move |cx| {
-                (has_detail || layout.text() != identity)
-                    .then(|| cx.new(|_| Tooltip::new(tip.clone())))
-            }))
-            .into_any_element()
-        })
 }
 
 fn pack_identity(available: bool, declared: Option<&str>, observed: Option<&str>) -> String {
@@ -557,7 +503,7 @@ fn wipe_btn(settings: Entity<SettingsPane>, enabled: bool) -> impl IntoElement {
         .items_center()
         .justify_center()
         .border_1()
-        .border_color(rgb(0xfecaca))
+        .border_color(gpui::rgba(0xb4231847))
         .bg(theme::danger_soft())
         .continuous(theme::RADIUS_CONTROL)
         .text_color(rgb(theme::DANGER))

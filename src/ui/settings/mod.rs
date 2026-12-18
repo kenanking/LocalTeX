@@ -55,7 +55,6 @@ pub struct SettingsPane {
     pub(crate) focus: FocusHandle,
     tab: SettingsTab,
     tab_focus: [FocusHandle; TABS.len()],
-    models_expanded: bool,
     notes_expanded: Option<bool>,
     language_open: bool,
     language_index: usize,
@@ -76,7 +75,6 @@ impl SettingsPane {
             focus: cx.focus_handle(),
             tab: SettingsTab::General,
             tab_focus: std::array::from_fn(|_| cx.focus_handle()),
-            models_expanded: false,
             notes_expanded: None,
             language_open: false,
             language_index: 0,
@@ -232,11 +230,9 @@ impl SettingsPane {
         .clamp(-1., 1.);
         let mut tabs_row = sliding_row("settings-tabs".into(), index, true)
             .gap_1()
-            .p_1()
+            .p(px(3.))
             .rounded_full()
-            .bg(rgb(theme::BG_SUNKEN))
-            .border_1()
-            .border_color(rgb(theme::BORDER));
+            .bg(rgb(theme::BG_SUNKEN));
         for (index, (id, label, tab_id)) in TABS.into_iter().enumerate() {
             let on_tab = on_tab.clone();
             tabs_row = tabs_row.child(pill_tab(
@@ -369,13 +365,7 @@ impl SettingsPane {
                                         d.child(system_page(
                                             entity.clone(),
                                             &self.sys_snap,
-                                            system::model_group(
-                                                entity.clone(),
-                                                state.clone(),
-                                                self.models_expanded,
-                                                window,
-                                                cx,
-                                            ),
+                                            system::model_group(state.clone(), cx),
                                             snip_count,
                                             state.read(cx).is_ram_only(),
                                         ))
@@ -428,7 +418,11 @@ fn bool_row(
 ) -> AnyElement {
     let state = state.clone();
     let title = t(title_key);
-    let hint = t(hint_key);
+    let hint = if hint_key.is_empty() {
+        String::new()
+    } else {
+        t(hint_key)
+    };
     let switch_label = title.clone();
     setting_row(
         title,

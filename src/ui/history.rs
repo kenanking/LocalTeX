@@ -427,7 +427,7 @@ impl MainWindow {
             .top_0()
             .bottom_0()
             .left(px(width - 1.))
-            .w(px(DETAIL_GUTTERS / 2. + 1.))
+            .w(px(13.))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if this.history.split_hover != *hovered {
@@ -606,6 +606,7 @@ fn history_row(
         .when(selected, |d| d.aria_active_descendant())
         .w_full()
         .h(px(row_h))
+        .relative()
         .border_1()
         .border_color(gpui::rgba(0))
         .overflow_hidden()
@@ -614,12 +615,14 @@ fn history_row(
         .when(!collapsed, |d| d.gap_2().px_2())
         .when(collapsed, |d| d.justify_center())
         .cursor_pointer()
-        .when(selected, |d| d.bg(theme::accent_soft()))
+        .when(selected && !collapsed, |d| {
+            d.bg(rgb(theme::BG_RAISED)).shadow(theme::pill_shadow())
+        })
         .continuous_hover(
             if collapsed {
                 theme::RADIUS_CONTROL
             } else {
-                theme::RADIUS_GROUP
+                px(9.)
             },
             (!selected).then(theme::row_hover),
         )
@@ -636,22 +639,38 @@ fn history_row(
             window.focus(&list_focus, cx);
             state_ent.update(cx, |s, cx| s.select(id, cx));
         })
+        .when(selected && !collapsed, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(13.))
+                    .bottom(px(13.))
+                    .w(px(2.5))
+                    .rounded_full()
+                    .bg(rgb(theme::ACCENT)),
+            )
+        })
         .child(if missing {
-            missing_image_slot(px(thumb_w), px(thumb_h), theme::RADIUS_TAG)
+            missing_image_slot(px(thumb_w), px(thumb_h), px(5.))
         } else {
             div()
                 .w(px(thumb_w))
                 .h(px(thumb_h))
-                .bg(rgb(theme::BG_SUNKEN))
-                .border_1()
-                .border_color(rgb(theme::BORDER))
-                .continuous(theme::RADIUS_TAG)
+                .bg(rgb(theme::BG_RAISED))
+                .when(selected && collapsed, |d| {
+                    d.border_2().border_color(rgb(theme::ACCENT))
+                })
+                .when(!(selected && collapsed), |d| {
+                    d.border_1().border_color(gpui::rgba(0x14141317))
+                })
+                .continuous(px(5.))
                 .overflow_hidden()
                 .when_some(thumb, |d, img_data| {
                     d.child(
                         img(img_data)
                             .size_full()
-                            .rounded(theme::RADIUS_TAG)
+                            .rounded(px(4.))
                             .object_fit(gpui::ObjectFit::Cover),
                     )
                 })
@@ -671,7 +690,7 @@ fn history_row(
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_color(rgb(theme::TEXT))
+                            .text_color(rgb(if selected { theme::ACCENT } else { theme::TEXT }))
                             .child(title_text),
                     )
                     .child(

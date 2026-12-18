@@ -18,7 +18,7 @@ pub(super) fn formatting_page(state: Entity<AppState>, prefs: &Prefs) -> impl In
             vec![
                 setting_row(
                     t("settings.inline_math"),
-                    t("settings.inline_math_hint"),
+                    "",
                     picker(
                         150.,
                         [
@@ -54,7 +54,7 @@ pub(super) fn formatting_page(state: Entity<AppState>, prefs: &Prefs) -> impl In
                 .into_any_element(),
                 setting_row(
                     t("settings.display_math"),
-                    t("settings.display_math_hint"),
+                    "",
                     picker(
                         210.,
                         [
@@ -108,7 +108,7 @@ pub(super) fn formatting_page(state: Entity<AppState>, prefs: &Prefs) -> impl In
             vec![
                 setting_row(
                     t("settings.reading_width"),
-                    t("settings.reading_width_hint"),
+                    "",
                     picker(
                         210.,
                         [

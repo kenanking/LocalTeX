@@ -118,7 +118,8 @@ pub(crate) fn source_done_disc(
         .justify_center()
         .bg(rgb(theme::BG_RAISED))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgba(0x1414130f))
+        .shadow(theme::pill_shadow())
         .cursor_pointer()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(on_click)
@@ -142,7 +143,8 @@ pub(crate) fn source_hud_bar() -> gpui::Div {
         .gap(px(0.))
         .bg(rgb(theme::BG_RAISED))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgba(0x1414130f))
+        .shadow(theme::pill_shadow())
 }
 
 pub(crate) fn source_hud_sep() -> gpui::Div {

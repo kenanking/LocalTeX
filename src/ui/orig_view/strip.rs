@@ -1,8 +1,9 @@
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, f32::consts::PI, rc::Rc, sync::Arc, time::Instant};
 
 use gpui::{
-    Context, Corners, CursorStyle, MouseButton, MouseDownEvent, ObjectFit, RenderImage, canvas,
-    div, prelude::*, px, rgb,
+    Bounds, BoxShadow, ContentMask, Context, Corners, CursorStyle, MouseButton, MouseDownEvent,
+    ObjectFit, Pixels, RenderImage, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::*, px, rgb, rgba, size,
 };
 use uuid::Uuid;
 
@@ -15,13 +16,14 @@ use super::super::window_drag::{
 };
 use super::chrome::{orig_action_capsule, orig_hud_disc};
 use crate::i18n::t;
-use crate::ui::corners::ContinuousCorners;
 
 pub const STRIP_MIN: f32 = 64.0;
 pub const STRIP_DEFAULT: f32 = 96.0;
 pub const STRIP_AUTO_CAP: f32 = 280.0;
 pub const STRIP_MIN_PREVIEW: f32 = 168.0;
-const STRIP_IMAGE_PAD: f32 = 6.0;
+const STRIP_PAD_X: f32 = 20.0;
+const STRIP_PAD_Y: f32 = 10.0;
+const LOUPE_PITCH: f32 = 14.0;
 
 pub struct OrigStrip {
     doc: Option<Uuid>,
@@ -54,6 +56,7 @@ pub(crate) struct OrigStripFrame {
     pub copied: bool,
     pub reveal_enabled: bool,
     pub missing: bool,
+    pub recognizing: bool,
     pub strip_h: f32,
 }
 
@@ -70,10 +73,46 @@ impl MainWindow {
             copied,
             reveal_enabled,
             missing,
+            recognizing,
             strip_h,
         } = frame;
+        let reduced = super::super::scroll::reduced_motion(cx);
+        let scan_phase = if recognizing && !reduced {
+            let start = window.with_id(doc_id, |window| {
+                window.with_global_id("orig-scan-start".into(), |id, window| {
+                    window.with_element_state(id, |state: Option<Instant>, _| {
+                        let s = state.unwrap_or_else(Instant::now);
+                        (s, s)
+                    })
+                })
+            });
+            window.request_animation_frame();
+            let period = 1.6_f32;
+            let phase = (start.elapsed().as_secs_f32() % period) / period;
+            if phase < 0.78 {
+                let u = phase / 0.78;
+                let y_frac = if u < 0.846 {
+                    let t = u / 0.846;
+                    0.5 - 0.5 * (PI * t).cos()
+                } else {
+                    1.0 + 0.10 * ((u - 0.846) / 0.154)
+                };
+                let alpha = if u < 0.10 {
+                    u / 0.10
+                } else if u < 0.846 {
+                    1.0
+                } else {
+                    (1.0 - (u - 0.846) / 0.154).clamp(0.0, 1.0)
+                };
+                Some((y_frac, alpha))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let card = if missing {
-            missing_image_slot(px(720.), px(strip_h), theme::RADIUS_PANEL)
+            missing_image_slot(px(720.), px(strip_h), px(0.))
                 .id("orig-thumb")
                 .size_full()
                 .into_any()
@@ -96,36 +135,47 @@ impl MainWindow {
                 .size_full()
                 .overflow_hidden()
                 .bg(rgb(theme::BG_SUNKEN))
-                .border_1()
-                .border_color(rgb(if keyboard_focus {
-                    theme::ACCENT
-                } else {
-                    theme::BORDER
-                }))
+                .when(keyboard_focus, |d| {
+                    d.border_1().border_color(rgb(theme::ACCENT))
+                })
                 .when_some(full.clone(), |d, img_data| {
                     d.child(
                         canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                let inset = bounds.inset(px(STRIP_IMAGE_PAD));
-                                let inner =
-                                    if inset.size.width > px(0.) && inset.size.height > px(0.) {
-                                        inset
-                                    } else {
-                                        bounds
-                                    };
+                                paint_loupe_dots(bounds, window);
+                                let inner_w =
+                                    (f32::from(bounds.size.width) - 2. * STRIP_PAD_X).max(1.);
+                                let inner_h =
+                                    (f32::from(bounds.size.height) - 2. * STRIP_PAD_Y).max(1.);
+                                let inner = Bounds::new(
+                                    point(
+                                        bounds.origin.x + px(STRIP_PAD_X),
+                                        bounds.origin.y + px(STRIP_PAD_Y),
+                                    ),
+                                    size(px(inner_w), px(inner_h)),
+                                );
                                 let fitted = ObjectFit::Contain.get_bounds(inner, img_data.size(0));
                                 image_bounds.set(fitted);
+                                let sheet_radius = Corners::all(px(3.));
+                                let shadows = if recognizing {
+                                    scan_sheet_shadows()
+                                } else {
+                                    theme::sheet_shadow()
+                                };
+                                window.paint_drop_shadows(fitted, sheet_radius, &shadows);
+                                window.paint_quad(
+                                    fill(fitted, rgb(theme::BG_RAISED)).corner_radii(sheet_radius),
+                                );
                                 window
-                                    .paint_image(
-                                        fitted,
-                                        fitted,
-                                        Corners::default(),
-                                        img_data,
-                                        0,
-                                        false,
-                                    )
+                                    .paint_image(fitted, fitted, sheet_radius, img_data, 0, false)
                                     .ok();
+                                if recognizing
+                                    && let Some((y_frac, alpha)) = scan_phase
+                                    && alpha > 0.005
+                                {
+                                    paint_scan_beam(fitted, y_frac, alpha, window);
+                                }
                             },
                         )
                         .size_full(),
@@ -194,16 +244,16 @@ impl MainWindow {
                             }),
                     )
                 })
-                .continuous_frame(theme::RADIUS_PANEL)
                 .into_any()
         };
 
         div()
             .id("orig-wrap")
-            .px_4()
-            .pt_3()
             .flex_none()
             .h(px(strip_h))
+            .bg(rgb(theme::BG_SUNKEN))
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
             .overflow_hidden()
             .child(card)
     }
@@ -219,10 +269,11 @@ impl MainWindow {
         let hovered = self.orig_strip.split_hover && !window.last_input_was_touch();
         let handle = div()
             .id("orig-strip-resize")
-            .relative()
-            .mx_4()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(strip_h - SPLITTER_HIT / 2.))
             .h(px(SPLITTER_HIT))
-            .flex_none()
             .cursor(CursorStyle::ResizeUpDown)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if this.orig_strip.split_hover != *hovered {
@@ -264,7 +315,7 @@ impl MainWindow {
                 axis: SplitterAxis::Horizontal,
                 quiet_rest: false,
                 guide_at_start: false,
-                guide_inset: 16.,
+                guide_inset: 0.,
                 rest_len: 36.,
                 hover_len: 56.,
                 active_len: 72.,
@@ -283,11 +334,92 @@ pub fn clamp_strip_h(h: f32, max_h: f32) -> f32 {
     h.clamp(lo, hi)
 }
 
+fn paint_loupe_dots(bounds: Bounds<Pixels>, window: &mut gpui::Window) {
+    let dot = theme::loupe_dot();
+    let ox: f32 = bounds.origin.x.into();
+    let oy: f32 = bounds.origin.y.into();
+    let right = ox + f32::from(bounds.size.width);
+    let bottom = oy + f32::from(bounds.size.height);
+    let mut y = oy + LOUPE_PITCH * 0.5;
+    while y < bottom {
+        let mut x = ox + LOUPE_PITCH * 0.5;
+        while x < right {
+            window.paint_quad(
+                fill(
+                    Bounds::new(point(px(x), px(y)), size(px(1.5), px(1.5))),
+                    dot,
+                )
+                .corner_radii(px(0.75)),
+            );
+            x += LOUPE_PITCH;
+        }
+        y += LOUPE_PITCH;
+    }
+}
+
+fn scan_sheet_shadows() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(4.), rgba(0x1414131c).into()).blur_radius(px(16.)),
+        BoxShadow::new(px(0.), px(0.), rgba(0x14141314).into()).spread_radius(px(1.)),
+    ]
+}
+
+fn paint_scan_beam(bounds: Bounds<Pixels>, y_frac: f32, alpha: f32, window: &mut gpui::Window) {
+    let beam_y = bounds.origin.y + bounds.size.height * y_frac;
+    let w = bounds.size.width;
+    let x = bounds.origin.x;
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        // Quiet warm-graphite trailing veil above the scan hairline.
+        let trail_h = px(54.);
+        let trail = Bounds::new(point(x, beam_y - trail_h), size(w, trail_h));
+        window.paint_quad(fill(
+            trail,
+            linear_gradient(
+                180.,
+                linear_color_stop(rgba(0x14141300), 0.),
+                linear_color_stop(rgb(0x141413).alpha(0.11 * alpha), 1.),
+            ),
+        ));
+        // Subtle forward scatter ahead of the line.
+        let lead_h = px(4.);
+        let lead = Bounds::new(point(x, beam_y), size(w, lead_h));
+        window.paint_quad(fill(
+            lead,
+            linear_gradient(
+                180.,
+                linear_color_stop(rgb(0x141413).alpha(0.025 * alpha), 0.),
+                linear_color_stop(rgba(0x14141300), 1.),
+            ),
+        ));
+        // Feathered 1px neutral ink hairline (fades softly toward left and right edges).
+        let half = w * 0.5;
+        let core_y = beam_y - px(0.5);
+        let core_h = px(1.);
+        window.paint_quad(fill(
+            Bounds::new(point(x, core_y), size(half, core_h)),
+            linear_gradient(
+                90.,
+                linear_color_stop(rgba(0x14141300), 0.),
+                linear_color_stop(rgb(0x141413).alpha(0.50 * alpha), 1.),
+            ),
+        ));
+        window.paint_quad(fill(
+            Bounds::new(point(x + half, core_y), size(half, core_h)),
+            linear_gradient(
+                90.,
+                linear_color_stop(rgb(0x141413).alpha(0.50 * alpha), 0.),
+                linear_color_stop(rgba(0x14141300), 1.),
+            ),
+        ));
+    });
+}
+
 pub fn max_strip_h(workspace_h: f32, copy_h: f32, img_w: f32, img_h: f32, pane_w: f32) -> f32 {
-    // The strip includes 12 px above the card, a 1 px border and STRIP_IMAGE_PAD on each side.
-    let frame = 2. * (1. + STRIP_IMAGE_PAD);
+    // Full-bleed strip: STRIP_PAD_X left/right, STRIP_PAD_Y top/bottom, plus 1 px bottom rule.
+    let pad_x = 2. * STRIP_PAD_X;
+    let pad_y = 2. * STRIP_PAD_Y + 1.;
     let fitted = if img_w > 0. {
-        ((pane_w - frame).max(0.) * img_h / img_w).ceil() + 12. + frame
+        ((pane_w - pad_x).max(0.) * img_h / img_w).ceil() + pad_y
     } else {
         STRIP_DEFAULT
     };
@@ -301,7 +433,7 @@ mod tests {
 
     #[test]
     fn wide_image_auto_height_near_natural() {
-        assert_eq!(max_strip_h(488., 72., 757., 107., 536.), 100.);
+        assert_eq!(max_strip_h(488., 72., 757., 107., 536.), 92.);
     }
 
     #[test]

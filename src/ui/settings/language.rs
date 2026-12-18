@@ -76,11 +76,12 @@ impl SettingsPane {
                     .items_center()
                     .justify_between()
                     .border_1()
-                    .border_color(rgb(if focused || open {
-                        theme::ACCENT
+                    .border_color(if focused || open {
+                        rgb(theme::ACCENT)
                     } else {
-                        theme::BORDER
-                    }))
+                        gpui::rgba(0x14141312)
+                    })
+                    .shadow(theme::pill_shadow())
                     .bg(rgb(theme::BG_RAISED))
                     .continuous(theme::RADIUS_CONTROL)
                     .text_sm()

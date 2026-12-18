@@ -503,7 +503,11 @@ mod tests {
             ..Default::default()
         };
         let mut prefs = Prefs::default();
-        assert!(!updater.should_download(&prefs));
+        assert!(updater.should_download(&prefs));
+        for off in [UpdateMode::Check, UpdateMode::Manual] {
+            prefs.update_mode = off;
+            assert!(!updater.should_download(&prefs));
+        }
         prefs.update_mode = UpdateMode::Download;
         assert!(updater.should_download(&prefs));
         updater.transfer.phase = Phase::Downloading;

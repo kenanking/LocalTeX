@@ -105,9 +105,7 @@ impl MainWindow {
             .items_center()
             .h(px(CAPTION_H))
             .pl_3()
-            .bg(rgb(theme::BG_SUNKEN))
-            .border_b_1()
-            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::BG))
             .on_mouse_down(MouseButton::Left, {
                 let pending_move = pending_move.clone();
                 move |event, window, _| {
@@ -140,7 +138,8 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .text_sm()
-                    .text_color(rgb(theme::MUTED))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme::TEXT))
                     .child(
                         img(crate::icon::app_tile_image())
                             .size(px(18.))
@@ -227,7 +226,10 @@ impl MainWindow {
         let tools = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(2.))
+            .p(px(3.))
+            .bg(rgb(theme::BG_SUNKEN))
+            .continuous(px(10.))
             .child(icon_btn(
                 "topbar-home",
                 IconKind::Library,
@@ -241,7 +243,7 @@ impl MainWindow {
                     }
                 },
             ))
-            .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(theme::TRACK_OFF)))
+            .child(div().w(px(1.)).h(px(14.)).mx_1().bg(rgb(theme::BORDER)))
             .child(icon_btn(
                 "tool-snip",
                 IconKind::Snip,
@@ -300,7 +302,7 @@ impl MainWindow {
                     }
                 },
             ))
-            .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(theme::TRACK_OFF)))
+            .child(div().w(px(1.)).h(px(14.)).mx_1().bg(rgb(theme::BORDER)))
             .child(icon_btn(
                 "edit-source",
                 IconKind::Source,
@@ -334,7 +336,7 @@ impl MainWindow {
             .items_center()
             .h(px(TOOLBAR_H))
             .px_3()
-            .bg(rgb(theme::BG_RAISED))
+            .bg(rgb(theme::BG))
             .border_b_1()
             .border_color(rgb(theme::BORDER))
             .child(div().w(px(64.)).h(px(32.)))

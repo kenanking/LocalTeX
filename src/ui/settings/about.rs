@@ -90,45 +90,20 @@ pub(super) fn page(
     let mode = state.read(cx).prefs.update_mode;
     let compact = window.viewport_size().height < px(480.);
     let enabled = mode != UpdateMode::Manual;
-    let download = mode == UpdateMode::Download;
-    let preference = |id: &'static str, title: &'static str, hint, checked, next| {
-        let state = state.clone();
-        setting_row(
-            t(title),
-            t(hint),
-            switch(id, t(title), checked, move |_, cx| {
-                state.update(cx, |app, cx| app.set_update_mode(next, cx));
-            }),
-        )
+    let next = if enabled {
+        UpdateMode::Manual
+    } else {
+        UpdateMode::Download
     };
-    let options = div()
-        .flex()
-        .flex_col()
-        .gap(px(if compact { 8. } else { 16. }))
-        .child(preference(
-            "pref-update-check",
-            "update.auto_check",
-            "update.auto_check_hint",
-            enabled,
-            if enabled {
-                UpdateMode::Manual
-            } else {
-                UpdateMode::Check
-            },
-        ))
-        .when(enabled, |d| {
-            d.child(preference(
-                "pref-update-download",
-                "update.auto_download",
-                "update.auto_download_hint",
-                download,
-                if download {
-                    UpdateMode::Check
-                } else {
-                    UpdateMode::Download
-                },
-            ))
-        });
+    let toggle_state = state.clone();
+    let label = t("update.auto");
+    let options = setting_row(
+        label.clone(),
+        "",
+        switch("pref-update-auto", label, enabled, move |_, cx| {
+            toggle_state.update(cx, |app, cx| app.set_update_mode(next, cx));
+        }),
+    );
     let rows = vec![
         update_card(
             settings,
@@ -264,7 +239,7 @@ fn message(updater: &Updater) -> (String, String, u32) {
     match updater.status {
         Status::Idle => (t("update.title"), t("update.intro"), theme::TEXT),
         Status::Checking => (t("update.checking"), t("update.intro"), theme::TEXT),
-        Status::Current => (t("update.current"), t("update.no_newer"), theme::OK),
+        Status::Current => (t("update.current"), String::new(), theme::OK),
         Status::Updated => (
             rust_i18n::t!("update.done", version = VERSION).into_owned(),
             t("update.kept"),
@@ -399,7 +374,9 @@ fn update_card(
                         })
                         .child(title),
                 )
-                .child(div().text_xs().text_color(rgb(theme::MUTED)).child(hint)),
+                .when(!hint.is_empty(), |d| {
+                    d.child(div().text_xs().text_color(rgb(theme::MUTED)).child(hint))
+                }),
         );
 
     let action = state.clone();

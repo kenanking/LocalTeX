@@ -23,11 +23,11 @@ use crate::preview::DerivedCopyRow;
 use crate::state::AppState;
 use crate::ui::corners::ContinuousCorners;
 
-const PREVIEW_BORDER: f32 = 1.0;
+const PREVIEW_PAD_X: f32 = 28.0;
+const PREVIEW_PAD_Y: f32 = 22.0;
 const PANEL_PAD: f32 = 8.0;
 pub(super) const DETAIL_GUTTERS: f32 = 32.;
 pub(super) const MIN_SPLIT_W: f32 = 688.;
-const SOURCE_SPLITTER_W: f32 = SPLITTER_HIT;
 
 impl MainWindow {
     pub(crate) fn render_detail(
@@ -89,6 +89,7 @@ impl MainWindow {
         };
 
         let failed = matches!(snap.status, DocStatus::Failed(_));
+        let recognizing = matches!(snap.status, DocStatus::Recognizing);
         let ready = snap.ready;
         let copy_rows = self
             .media
@@ -126,17 +127,19 @@ impl MainWindow {
                     .as_ref()
                     .is_some_and(|text| !text.trim().is_empty())
         });
+        let detail_w = copy_pane_w + DETAIL_GUTTERS;
         let showing = source_open || reveal > 0.;
         // Keep the outgoing editor's layout while the sidebar reclaims its width.
         if source_open || !showing {
             self.source_panel.side_width =
-                source_panel_width(copy_pane_w, source_open, self.source_panel.split);
+                source_panel_width(detail_w, copy_pane_w, source_open, self.source_panel.split);
         }
         let side_w = self.source_panel.side_width;
         let stacked = showing && side_w.is_none();
         let preview_w = preview_column(
-            copy_pane_w,
+            detail_w,
             side_w.filter(|_| source_open),
+            stacked,
             snap.reading_cap,
         );
         let preview = self.preview_element(doc_id, &snap.status, preview_w, cx);
@@ -181,7 +184,7 @@ impl MainWindow {
         } else {
             workspace_h
         };
-        let max_h = max_strip_h(content_h, copy_h, img_w, img_h, copy_pane_w);
+        let max_h = max_strip_h(content_h, copy_h, img_w, img_h, detail_w);
         let strip_h = clamp_strip_h(snap.orig_strip_h, max_h);
         let orig = self.render_orig_strip(
             OrigStripFrame {
@@ -190,6 +193,7 @@ impl MainWindow {
                 copied: orig_copied,
                 reveal_enabled,
                 missing: image_missing,
+                recognizing,
                 strip_h,
             },
             window,
@@ -199,8 +203,9 @@ impl MainWindow {
         let orig_split = snap
             .show_original
             .then(|| self.render_orig_split(strip_h, max_h, window, cx));
-        let source_split = (showing && side_w.is_some())
-            .then(|| self.render_source_split(copy_pane_w, window, cx));
+        let source_split = side_w
+            .filter(|_| showing && reveal >= 0.99)
+            .map(|w| self.render_source_split(detail_w, w, window, cx));
 
         div()
             .flex_1()
@@ -240,10 +245,6 @@ impl MainWindow {
                         )),
                 )
             })
-            .when(snap.show_original, |d| {
-                d.child(orig)
-                    .when_some(orig_split, |d, split| d.child(split))
-            })
             .child({
                 let preview_pane = div()
                     .id("preview")
@@ -251,15 +252,15 @@ impl MainWindow {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .border_1()
-                    .border_color(rgb(theme::BORDER))
                     .bg(rgb(theme::BG_RAISED))
                     .overflow_hidden()
                     .child(
                         div()
                             .id("preview-scroll")
                             .size_full()
-                            .p(px(PANEL_PAD))
+                            .px(px(if stacked { 16. } else { PREVIEW_PAD_X }))
+                            .py(px(if stacked { 10. } else { PREVIEW_PAD_Y }))
+                            .when(recognizing, |d| d.opacity(0.72))
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
@@ -296,32 +297,20 @@ impl MainWindow {
                                 .text_color(rgb(theme::MUTED))
                                 .child(t("detail.updating")),
                         )
-                    })
-                    .continuous_frame(theme::RADIUS_PANEL);
-                div()
+                    });
+                let split_row = div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .px_4()
-                    .when(stacked, |d| {
-                        let pad = px(12. - 4. * reveal);
-                        d.flex_col()
-                            .when(!snap.show_original, |d| d.pt(pad))
-                            .pb(pad)
-                            .gap(px(8. * reveal))
-                    })
-                    .when(!stacked, |d| {
-                        d.when(!snap.show_original, |d| d.pt_3()).pb_3()
-                    })
+                    .when(stacked, |d| d.flex_col())
                     .when(showing, |d| {
                         let pane = div()
                             .flex()
                             .relative()
                             .overflow_hidden()
-                            .when_some(side_w, |d, w| {
-                                d.flex_none().w(px((w + SOURCE_SPLITTER_W) * reveal))
-                            })
+                            .when_some(side_w, |d, w| d.flex_none().w(px(w * reveal)))
                             .when(stacked, |d| {
                                 d.flex_1()
                                     .flex_grow(reveal)
@@ -332,16 +321,27 @@ impl MainWindow {
                                 edited,
                                 side_w,
                                 copy.wrapped,
+                                recognizing,
                                 window,
                                 cx,
                             ))
-                            .when_some(source_split, |d, split| d.child(split))
                             .when(!source_open, |d| {
                                 d.child(div().absolute().inset_0().occlude())
                             });
                         d.child(pane)
                     })
                     .child(preview_pane)
+                    .when_some(source_split, |d, split| d.child(split));
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .when(snap.show_original, |d| d.child(orig))
+                    .child(split_row)
+                    .when_some(orig_split, |d, split| d.child(split))
             })
             .when(ready, |d| {
                 d.child(self.render_copy_rows(doc_id, &copy_rows, copied, ocr, copy, cx))
@@ -353,6 +353,7 @@ impl MainWindow {
         edited: bool,
         side_w: Option<f32>,
         copy_wrapped: bool,
+        recognizing: bool,
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -377,15 +378,15 @@ impl MainWindow {
             .min_w_0()
             .when_some(side_w, |d, w| d.flex_col().w(px(w)).flex_none().min_h_0())
             .when(stacked, |d| {
-                d.flex_1().min_h(px(if copy_wrapped { 70. } else { 102. }))
+                d.flex_1()
+                    .min_h(px(if copy_wrapped { 70. } else { 102. }))
+                    .border_b_1()
+                    .border_color(rgb(theme::BORDER))
             })
-            .border_1()
-            .border_color(rgb(if focused {
-                theme::ACCENT
-            } else {
-                theme::BORDER
-            }))
-            .bg(rgb(theme::BG))
+            .when(!stacked, |d| {
+                d.border_r_1().border_color(rgb(theme::BORDER))
+            })
+            .bg(rgb(theme::BG_EDITOR))
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -394,8 +395,9 @@ impl MainWindow {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .px(px(PANEL_PAD))
-                    .py(px(if copy_wrapped { 4. } else { 8. }))
+                    .px(px(20.))
+                    .py(px(if copy_wrapped { 8. } else { 16. }))
+                    .when(recognizing, |d| d.opacity(0.72))
                     .overflow_y_scroll()
                     .track_scroll(&scroll.handle)
                     .flex()
@@ -505,12 +507,23 @@ impl MainWindow {
                         },
                     )),
             )
-            .continuous_frame(theme::RADIUS_PANEL)
+            .when(focused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(2.))
+                        .bg(rgb(theme::ACCENT)),
+                )
+            })
     }
 
     fn render_source_split(
         &self,
         pane_w: f32,
+        side_w: f32,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -519,9 +532,11 @@ impl MainWindow {
         let hovered = self.source_panel.split_hover && !window.last_input_was_touch();
         let handle = div()
             .id("source-split")
-            .relative()
-            .w(px(SOURCE_SPLITTER_W))
-            .min_h_0()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(side_w - SPLITTER_HIT / 2.))
+            .w(px(SPLITTER_HIT))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if this.source_panel.split_hover != *hovered {
@@ -552,7 +567,7 @@ impl MainWindow {
                 axis: SplitterAxis::Vertical,
                 quiet_rest: false,
                 guide_at_start: false,
-                guide_inset: 16.,
+                guide_inset: 0.,
                 rest_len: 32.,
                 hover_len: 48.,
                 active_len: 64.,
@@ -622,11 +637,14 @@ impl MainWindow {
         div()
             .w_full()
             .px_4()
-            .pb(px(if layout.wrapped { 8. } else { 12. }))
+            .py(px(if layout.wrapped { 8. } else { 10. }))
+            .bg(rgb(theme::BG))
+            .border_t_1()
+            .border_color(rgb(theme::BORDER))
             .flex_none()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_2()
             .child(line().children(first.iter().map(chip)))
             .when(!second.is_empty(), |d| {
                 d.child(line().children(second.iter().map(chip)))
@@ -671,13 +689,14 @@ impl CopyLayout {
     }
 }
 
-fn source_panel_width(pane_w: f32, open: bool, split: f32) -> Option<f32> {
-    (open && pane_w >= MIN_SPLIT_W).then_some((pane_w * split).round())
+fn source_panel_width(detail_w: f32, copy_pane_w: f32, open: bool, split: f32) -> Option<f32> {
+    (open && copy_pane_w >= MIN_SPLIT_W).then_some((detail_w * split).round())
 }
 
-fn preview_column(copy_pane_w: f32, side_w: Option<f32>, reading_cap: f32) -> f32 {
-    let frame_w = copy_pane_w - side_w.map_or(0., |w| w + SOURCE_SPLITTER_W);
-    let inner_w = frame_w - 2. * (PREVIEW_BORDER + PANEL_PAD);
+fn preview_column(detail_w: f32, side_w: Option<f32>, stacked: bool, reading_cap: f32) -> f32 {
+    let frame_w = detail_w - side_w.unwrap_or(0.);
+    let pad_x = if stacked { 16. } else { PREVIEW_PAD_X };
+    let inner_w = frame_w - 2. * pad_x;
     inner_w.min(reading_cap).max(1.)
 }
 
@@ -794,23 +813,23 @@ mod tests {
 
     #[test]
     fn preview_column_uses_current_frame_and_reading_cap() {
-        assert_eq!(preview_column(500., None, 720.), 482.);
-        assert_eq!(preview_column(900., None, 720.), 720.);
+        assert_eq!(preview_column(500., None, false, 720.), 444.);
+        assert_eq!(preview_column(900., None, false, 720.), 720.);
     }
 
     #[test]
     fn preview_column_accounts_for_source_split() {
-        assert_eq!(preview_column(800., Some(400.), 720.), 370.);
-        let side_w = source_panel_width(716., true, 0.38);
+        assert_eq!(preview_column(800., Some(400.), false, 720.), 344.);
+        let side_w = source_panel_width(748., 716., true, 0.38);
         assert!(side_w.is_some());
-        assert_eq!(preview_column(716., side_w, 720.), 414.);
+        assert_eq!(preview_column(748., side_w, false, 720.), 408.);
     }
 
     #[test]
     fn narrow_editor_gives_preview_the_full_row() {
-        let side_w = source_panel_width(436., true, 0.72);
+        let side_w = source_panel_width(468., 436., true, 0.72);
         assert_eq!(side_w, None);
-        assert_eq!(preview_column(436., side_w, 576.), 418.);
-        assert_eq!(source_panel_width(716., false, 0.38), None);
+        assert_eq!(preview_column(468., side_w, true, 576.), 436.);
+        assert_eq!(source_panel_width(748., 716., false, 0.38), None);
     }
 }

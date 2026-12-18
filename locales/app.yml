@@ -53,8 +53,8 @@ settings.hide_while_snipping_hint:
   en: Show the window as soon as you finish selecting.
   zh-CN: 框选结束后立刻显示窗口。
 settings.show_original:
-  en: Show original after recognition
-  zh-CN: 识别后显示原图
+  en: Show original image
+  zh-CN: 显示原图
 settings.show_original_hint:
   en: Snip image above the recognized document.
   zh-CN: 在识别结果上方显示原图。
@@ -62,8 +62,8 @@ settings.autocopy:
   en: Copy result automatically
   zh-CN: 识别后自动复制
 settings.autocopy_hint:
-  en: Copies the last text format you used for this kind of snip.
-  zh-CN: 按此类内容上次使用的格式自动复制识别结果。
+  en: Uses the last format copied.
+  zh-CN: 使用上次复制的格式。
 settings.window:
   en: Window
   zh-CN: 窗口
@@ -71,8 +71,8 @@ settings.minimize_on_close:
   en: Minimize on close
   zh-CN: 关闭时最小化
 settings.minimize_on_close_hint:
-  en: Hides to the tray with no taskbar icon. Off quits; Ctrl+Q always quits.
-  zh-CN: 启用后，关闭窗口会隐藏到系统托盘；禁用后则退出应用。Ctrl+Q 始终退出应用。
+  en: Hides to tray; Ctrl+Q quits.
+  zh-CN: 隐藏到托盘，Ctrl+Q 退出。
 settings.launch_at_startup:
   en: Launch at startup
   zh-CN: 登录时启动
@@ -113,8 +113,8 @@ settings.width_wide:
   en: Wide
   zh-CN: 宽
 settings.shortcuts_hint:
-  en: Click a shortcut, then press the new keys. Esc cancels. × removes it.
-  zh-CN: 点击快捷键后按下新的组合键。按 Esc 取消，点击 × 清除绑定。
+  en: Click a shortcut to rebind · Esc cancels
+  zh-CN: 点击快捷键重新绑定 · Esc 取消
 settings.reset_all:
   en: Reset all
   zh-CN: 全部重置
@@ -194,8 +194,8 @@ settings.delete_all_snips:
   en: Delete all snips
   zh-CN: 删除全部记录
 settings.wipe_hint:
-  en: Settings and OCR models are kept. This cannot be undone.
-  zh-CN: 保留设置和 OCR 模型。此操作无法撤销。
+  en: Cannot be undone. Models are kept.
+  zh-CN: 无法撤销，会保留已下载的模型。
 settings.wipe_body:
   en: This permanently deletes all records, recognized text, and stored images. Settings and OCR models are kept.
   zh-CN: 将永久删除全部记录、识别文本和已保存的原图。保留设置和 OCR 模型。
@@ -624,6 +624,9 @@ model.declared:
 model.checking:
   en: Checking…
   zh-CN: 校验中…
+model.open_folder:
+  en: Open
+  zh-CN: 打开
 model.verified:
   en: Verified
   zh-CN: 已校验
@@ -913,6 +916,9 @@ update.title:
 update.intro:
   en: "You decide when to install the download."
   zh-CN: "下载完成后，由你决定何时安装。"
+update.auto:
+  en: "Automatic updates"
+  zh-CN: "自动更新"
 update.auto_check:
   en: "Automatically check for updates"
   zh-CN: "自动检查更新"
@@ -1043,8 +1049,8 @@ update.links:
   en: "Related links"
   zh-CN: "相关链接"
 update.privacy:
-  en: "Checking for updates never sends your images or OCR results."
-  zh-CN: "检查更新仅获取发布信息，截图和识别内容保留在本机。"
+  en: "OCR stays offline. Only updates and model downloads use the network."
+  zh-CN: "OCR 完全离线，仅更新和模型下载联网。"
 update.go_system:
   en: "Go to System ›"
   zh-CN: "前往系统 ›"

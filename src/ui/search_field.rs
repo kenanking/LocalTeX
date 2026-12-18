@@ -489,7 +489,11 @@ impl Render for SearchField {
             .items_center()
             .key_context("SearchField")
             .track_focus(&self.focus_handle)
-            .focus(|style| style.border_color(rgb(theme::ACCENT)))
+            .focus(|style| {
+                style
+                    .bg(rgb(theme::BG_RAISED))
+                    .border_color(rgb(theme::ACCENT))
+            })
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
@@ -513,8 +517,8 @@ impl Render for SearchField {
             .px_2()
             .bg(rgb(theme::BG_SUNKEN))
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .continuous(theme::RADIUS_CONTROL)
+            .border_color(gpui::rgba(0))
+            .continuous(px(7.))
             .text_xs()
             .text_color(rgb(theme::TEXT))
             .child(

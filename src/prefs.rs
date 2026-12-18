@@ -80,7 +80,7 @@ impl ContentFontSize {
                 inline_math: 14.0,
                 display_math: 16.0,
                 script: 10.0,
-                body_line: 18.0,
+                body_line: 20.0,
                 heading_line: 20.0,
                 title_line: 24.0,
                 table_line: 16.0,
@@ -93,7 +93,7 @@ impl ContentFontSize {
                 inline_math: 16.0,
                 display_math: 18.0,
                 script: 11.5,
-                body_line: 22.0,
+                body_line: 24.0,
                 heading_line: 24.0,
                 title_line: 28.0,
                 table_line: 18.0,
@@ -106,7 +106,7 @@ impl ContentFontSize {
                 inline_math: 18.0,
                 display_math: 20.0,
                 script: 13.0,
-                body_line: 26.0,
+                body_line: 28.0,
                 heading_line: 28.0,
                 title_line: 32.0,
                 table_line: 20.0,
@@ -130,8 +130,8 @@ pub enum WindowCloseAction {
 #[serde(rename_all = "snake_case")]
 pub enum UpdateMode {
     Manual,
-    #[default]
     Check,
+    #[default]
     Download,
 }
 
@@ -385,11 +385,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn update_preferences_check_by_default_and_preserve_manual_choices() {
+    fn update_preferences_download_by_default_and_preserve_manual_choices() {
         let mut prefs: Prefs = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs.update_mode, UpdateMode::Check);
+        assert_eq!(prefs.update_mode, UpdateMode::Download);
         assert_eq!(prefs.update_mode, Prefs::default().update_mode);
-        for mode in [UpdateMode::Download, UpdateMode::Manual] {
+        for mode in [UpdateMode::Check, UpdateMode::Manual] {
             prefs.update_mode = mode;
             prefs.paused_update = Some("1.2.3".into());
             prefs.dismissed_update = Some("1.2.2".into());

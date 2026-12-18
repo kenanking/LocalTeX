@@ -181,6 +181,7 @@ impl MainWindow {
         };
         let mut col = div()
             .id("preview-doc")
+            .font_family(theme::SERIF_FONT)
             .when(
                 matches!(blocks.as_ref(), [PreviewBlock::Display { .. }]),
                 |d| d.my(gpui::auto()),
@@ -268,14 +269,17 @@ impl MainWindow {
                     .min_w_0()
                     .text_color(rgb(theme::INK))
                     .when(doc_title, |d| {
-                        d.py_1()
+                        d.pt_1()
+                            .pb(px(10.))
+                            .border_b_1()
+                            .border_color(rgb(theme::BORDER))
                             .text_size(px(m.title))
                             .line_height(px(m.title_line))
-                            .font_weight(gpui::FontWeight::BOLD)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                     })
                     .when(!doc_title, |d| {
                         d.pt(px(12.))
-                            .pb(px(4.))
+                            .pb(px(2.))
                             .text_size(px(m.heading))
                             .line_height(px(m.heading_line))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -288,7 +292,7 @@ impl MainWindow {
                 .w_full()
                 .min_w_0()
                 .text_size(px(m.caption))
-                .text_color(rgb(theme::INK))
+                .text_color(rgb(theme::MUTED))
                 .child(self.render_segs(format!("p-{i}"), segs, false, font, cx))
                 .into_any(),
             PreviewBlock::Display { math, eqno } => self.render_display_math(
@@ -581,10 +585,12 @@ impl MainWindow {
             .id(SharedString::from(format!("tbl-{i}")))
             .relative()
             .flex_shrink_0()
+            .font_family(theme::SERIF_FONT)
             .w(px(layout.width.max(1.0)))
             .h(px(layout.height.max(1.0)))
-            .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_t(px(1.5))
+            .border_b(px(1.5))
+            .border_color(rgb(theme::TABLE_RULE))
             .overflow_hidden();
         for cell in &layout.cells {
             let header = cell.header;
@@ -612,6 +618,7 @@ impl MainWindow {
             } else {
                 self.render_segs(cell_id.clone(), &cell.segs, false, font, cx)
             };
+            let is_bottom_edge = cell.y + cell.h >= layout.height - 2.0;
             wrap = wrap.child(
                 div()
                     .id(SharedString::from(cell_id))
@@ -627,20 +634,22 @@ impl MainWindow {
                     .when(cell.wrap, |d| d.whitespace_normal())
                     .when(!cell.wrap, |d| d.whitespace_nowrap())
                     .when(cell.centered, |d| d.text_center().justify_center())
-                    .border_b_1()
-                    .border_r_1()
-                    .border_color(rgb(theme::BORDER))
                     .when(header, |d| {
-                        d.bg(rgb(theme::BG_SUNKEN))
+                        d.border_b_1()
+                            .border_color(rgb(theme::BORDER))
                             .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme::TEXT))
                     })
+                    .when(!header && !is_bottom_edge, |d| {
+                        d.border_b_1().border_color(rgb(theme::BORDER_SOFT))
+                    })
+                    .when(!header, |d| d.text_color(rgb(theme::INK)))
                     .text_size(px(font.metrics().caption))
                     .line_height(px(font.metrics().table_line))
-                    .text_color(rgb(theme::INK))
                     .child(body),
             );
         }
-        wrap.continuous_frame(theme::RADIUS_CONTROL)
+        wrap
     }
 
     fn render_segs(

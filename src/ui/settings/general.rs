@@ -22,15 +22,10 @@ pub(super) fn general_page(
         .child(settings_group(
             t("settings.appearance"),
             vec![
-                setting_row(
-                    t("settings.language"),
-                    t("settings.language_hint"),
-                    language_picker,
-                )
-                .into_any_element(),
+                setting_row(t("settings.language"), "", language_picker).into_any_element(),
                 setting_row(
                     t("settings.font_size"),
-                    t("settings.font_size_hint"),
+                    "",
                     picker(
                         210.,
                         [
@@ -86,7 +81,7 @@ pub(super) fn general_page(
                     &state,
                     "pref-hide",
                     "settings.hide_while_snipping",
-                    "settings.hide_while_snipping_hint",
+                    "",
                     prefs.hide_on_capture,
                     |p, v| p.hide_on_capture = v,
                 ),
@@ -94,7 +89,7 @@ pub(super) fn general_page(
                     &state,
                     "pref-orig",
                     "settings.show_original",
-                    "settings.show_original_hint",
+                    "",
                     prefs.show_original,
                     |p, v| p.show_original = v,
                 ),
@@ -139,7 +134,7 @@ fn autostart_row(state: &Entity<AppState>, value: bool) -> AnyElement {
     let state = state.clone();
     setting_row(
         t("settings.launch_at_startup"),
-        t("settings.launch_at_startup_hint"),
+        "",
         switch(
             "pref-autostart",
             t("settings.launch_at_startup"),

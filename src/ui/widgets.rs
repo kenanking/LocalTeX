@@ -226,7 +226,11 @@ pub fn icon_btn(
         active,
         enabled,
         IconBtnSize {
-            hit: px(32.),
+            hit: if matches!(kind, IconKind::Delete | IconKind::Settings) {
+                px(32.)
+            } else {
+                px(28.)
+            },
             glyph: px(18.),
             kbd: None,
             group: if matches!(kind, IconKind::Delete | IconKind::Settings) {
@@ -260,13 +264,19 @@ pub fn icon_btn_sized(
         .focus_visible(theme::focus_ring)
         .when(!enabled, |d| d.aria_description("Unavailable"))
         .size(size.hit)
+        .when(matches!(size.group, Group::Toolbar), |d| d.w(px(30.)))
         .flex()
         .items_center()
         .justify_center()
         .when(size.kbd.is_some(), |d| d.relative())
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.38))
-        .when(active, |d| d.bg(theme::accent_soft()))
+        .when(active && matches!(size.group, Group::Toolbar), |d| {
+            d.bg(rgb(theme::BG_RAISED)).shadow(theme::pill_shadow())
+        })
+        .when(active && !matches!(size.group, Group::Toolbar), |d| {
+            d.bg(theme::accent_soft())
+        })
         .continuous_hover(
             theme::RADIUS_CONTROL,
             (enabled && !active).then(theme::row_hover),
@@ -281,7 +291,7 @@ pub fn icon_btn_sized(
                 .svg(kind)
                 .size(size.glyph)
                 .flex_shrink_0()
-                .text_color(rgb(theme::TEXT)),
+                .text_color(rgb(if active { theme::ACCENT } else { theme::TEXT })),
         )
         .when_some(size.kbd, |d, digit| {
             d.child(
@@ -415,7 +425,8 @@ pub(super) fn action_btn(
             d.bg(rgb(theme::BG_RAISED))
                 .text_color(rgb(theme::TEXT))
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(gpui::rgba(0x14141312))
+                .shadow(theme::pill_shadow())
         })
         .continuous(theme::RADIUS_CONTROL)
         .when(enabled, |d| d.hover(|d| d.opacity(0.88)))
@@ -478,13 +489,14 @@ pub fn kbd_chip(label: impl Into<SharedString>) -> impl IntoElement {
         .h(px(22.))
         .flex()
         .items_center()
-        .bg(rgb(theme::BG_SUNKEN))
+        .bg(rgb(theme::BG_RAISED))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(gpui::rgba(0x14141312))
+        .shadow(theme::pill_shadow())
         .continuous(theme::RADIUS_TAG)
         .text_xs()
         .font_family("monospace")
-        .text_color(rgb(theme::MUTED))
+        .text_color(rgb(theme::TEXT))
         .child(label.into())
 }
 
@@ -504,13 +516,13 @@ pub(super) fn sliding_row(id: SharedString, active: usize, pill: bool) -> gpui::
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
-                    let bg = fill(paint.get(), rgb(theme::BG_RAISED));
+                    let bg = fill(paint.get(), rgb(theme::BG_RAISED))
+                        .border_widths(px(1.))
+                        .border_color(gpui::rgba(0x14141312));
                     window.paint_quad(if pill {
                         bg.corner_radii(px(13.))
-                            .border_widths(px(1.))
-                            .border_color(rgb(theme::BORDER))
                     } else {
-                        bg.corner_radii(theme::RADIUS_TAG)
+                        bg.corner_radii(px(5.))
                     });
                 },
             )
@@ -539,10 +551,8 @@ pub(super) fn segmented<const N: usize>(items: [Segment; N]) -> impl IntoElement
         .flex()
         .w_full()
         .min_w_0()
-        .p_1()
+        .p(px(3.))
         .bg(rgb(theme::BG_SUNKEN))
-        .border_1()
-        .border_color(rgb(theme::BORDER))
         .continuous(theme::RADIUS_CONTROL)
         .child(row)
 }
@@ -597,7 +607,10 @@ pub fn seg_item(
                 .justify_center()
                 .text_xs()
                 .cursor_pointer()
-                .when(active, |d| d.text_color(rgb(theme::TEXT)))
+                .when(active, |d| {
+                    d.text_color(rgb(theme::TEXT))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                })
                 .when(!active, |d| {
                     d.text_color(rgb(theme::MUTED))
                         .hover(|d| d.text_color(rgb(theme::TEXT)))
@@ -620,10 +633,10 @@ pub fn status_dot(kind: theme::StatusKind) -> impl IntoElement {
 
 pub fn section_label(text: impl Into<SharedString>) -> impl IntoElement {
     div()
-        .text_xs()
+        .text_size(px(11.))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rgb(theme::MUTED))
-        .child(text.into())
+        .child(text.into().to_uppercase())
 }
 
 /// Pill tab for the settings header (reference-style segmented switcher).
@@ -684,19 +697,18 @@ pub fn settings_card(rows: Vec<AnyElement>) -> impl IntoElement {
         .flex_col()
         .w_full()
         .min_w_0()
-        .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::BG))
+        .bg(rgb(theme::BG_EDITOR))
         .continuous(theme::RADIUS_CARD);
     let n = rows.len();
     for (i, row) in rows.into_iter().enumerate() {
         card = card.child(
             div()
-                .p_3()
+                .px(px(15.))
+                .py(px(13.))
                 .w_full()
                 .min_w_0()
                 .when(i + 1 < n, |d| {
-                    d.border_b_1().border_color(rgb(theme::BORDER))
+                    d.border_b_1().border_color(rgb(theme::BORDER_SOFT))
                 })
                 .child(row),
         );
@@ -714,6 +726,7 @@ pub fn setting_row(
     div()
         .flex()
         .items_center()
+        .min_h(px(22.))
         .gap_4()
         .w_full()
         .min_w_0()
@@ -723,7 +736,7 @@ pub fn setting_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(px(2.))
                 .child(
                     div()
                         .text_sm()
@@ -786,9 +799,8 @@ pub fn copy_chip(
         .flex()
         .items_center()
         .justify_center()
-        .gap_1()
+        .gap(px(if compact { 4. } else { 6. }))
         .whitespace_nowrap()
-        .border_1()
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.38))
         .when(enabled, |d| {
@@ -798,30 +810,31 @@ pub fn copy_chip(
         id,
         on: copied,
         draw: move |p: f32| {
+            let copied_bg = rgb(theme::BG_RAISED).blend(rgb(theme::OK).alpha(0.11));
             let element = element
-                .border_color(rgb(theme::BORDER).blend(rgb(theme::ACCENT_BORDER).alpha(p)))
-                .bg(rgb(theme::BG_RAISED).blend(theme::accent_soft().alpha(p)))
-                .text_color(rgb(theme::TEXT).blend(rgb(theme::ACCENT).alpha(p)))
+                .border_1()
+                .border_color(rgb(theme::OK).alpha(0.30 * p))
+                .bg(rgb(theme::BG_SUNKEN).blend(copied_bg.alpha(p)))
+                .text_color(rgb(theme::TEXT).blend(rgb(theme::OK).alpha(p)))
                 .focus_visible(theme::focus_ring)
                 .continuous_hover(
                     theme::RADIUS_CONTROL,
-                    (enabled && !copied).then(|| rgb(theme::BG_SUNKEN)),
+                    (enabled && !copied).then_some(rgb(theme::BORDER)),
                 )
                 .child(
                     div()
                         .relative()
                         .h(px(16.))
-                        .px_1()
-                        .bg(rgb(theme::BG_SUNKEN).alpha(1. - p))
-                        .continuous(theme::RADIUS_TAG)
+                        .px(px(2.))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
                         .justify_center()
                         .child(
                             div()
-                                .text_size(px(10.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(11.))
+                                .font_family(theme::SOURCE_FONT)
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(theme::MUTED))
                                 .opacity(1. - p)
                                 .child(kind.symbol()),
@@ -831,9 +844,9 @@ pub fn copy_chip(
                                 svg()
                                     .absolute()
                                     .path(IconKind::Check.asset_path())
-                                    .size(px(10. + 3. * p + 5. * p * (1. - p)))
+                                    .size(px(10. + 2. * p + 4. * p * (1. - p)))
                                     .opacity(p)
-                                    .text_color(rgb(theme::ACCENT)),
+                                    .text_color(rgb(theme::OK)),
                             )
                         }),
                 )
@@ -867,7 +880,12 @@ pub fn ocr_bar_label(meta: OcrMeta) -> String {
 pub fn ocr_meta_bar(meta: OcrMeta) -> impl IntoElement {
     let shown = meta.confidence;
     let label = ocr_bar_label(meta);
-    let mut row = div().flex().items_center().gap_2().pt_1().min_w_0();
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .pt(px(2.))
+        .min_w_0();
     if let Some(confidence) = shown {
         let color = if confidence >= 0.85 {
             theme::OK
@@ -882,7 +900,7 @@ pub fn ocr_meta_bar(meta: OcrMeta) -> impl IntoElement {
                 .min_w_0()
                 .h(px(4.))
                 .rounded_full()
-                .bg(rgb(theme::BG_SUNKEN))
+                .bg(rgb(theme::BORDER))
                 .overflow_hidden()
                 .child(
                     div()
