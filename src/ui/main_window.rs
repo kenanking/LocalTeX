@@ -808,9 +808,7 @@ impl MainWindow {
         let Some(drag) = self.window_drag.take() else {
             return;
         };
-        if drag.is_strip() {
-            cx.notify();
-        }
+        cx.notify();
         if drag.persist_on_end() {
             self.state.update(cx, |s, _| s.persist_prefs());
         }
@@ -903,6 +901,10 @@ impl gpui::Render for MainWindow {
         };
         let fold = self.sidebar_fold(cx);
         let history = self.render_history(n_docs, fold, window, cx);
+        let sidebar_split = self
+            .history
+            .split_x
+            .map(|x| self.render_sidebar_split(x, window, cx));
         let viewport = window.viewport_size();
         let copy_pane_w = {
             let sidebar = fold.width(has_docs, self.state.read(cx).prefs.sidebar_width);
@@ -1094,6 +1096,9 @@ impl gpui::Render for MainWindow {
                         d.when(has_docs, |d| d.child(history))
                             .when(!has_docs, |d| d.track_focus(&self.snip_list_focus))
                             .child(detail)
+                            .when(has_docs, |d| {
+                                d.when_some(sidebar_split, |d, split| d.child(split))
+                            })
                             .when(self.orig.open || gallery > 0., |d| {
                                 d.child(self.render_orig_overlay(gallery, window, workspace_h, cx))
                             })

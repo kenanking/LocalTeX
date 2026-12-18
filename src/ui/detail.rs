@@ -13,7 +13,7 @@ use super::orig_view::{
 use super::scroll::Bar;
 use super::theme;
 use super::widgets::{IconKind, btn, copy_chip, kbd_chip, ocr_meta_bar};
-use super::window_drag::WindowDrag;
+use super::window_drag::{SPLITTER_HIT, SplitterAxis, SplitterSpec, WindowDrag, decorate_splitter};
 use crate::doc::{DocStatus, ImageSlot, OcrMeta};
 use crate::export::CopyKind;
 use crate::i18n::t;
@@ -27,7 +27,7 @@ const PREVIEW_BORDER: f32 = 1.0;
 const PANEL_PAD: f32 = 8.0;
 pub(super) const DETAIL_GUTTERS: f32 = 32.;
 pub(super) const MIN_SPLIT_W: f32 = 688.;
-const SOURCE_SPLITTER_W: f32 = 8.0;
+const SOURCE_SPLITTER_W: f32 = SPLITTER_HIT;
 
 impl MainWindow {
     pub(crate) fn render_detail(
@@ -191,11 +191,16 @@ impl MainWindow {
                 reveal_enabled,
                 missing: image_missing,
                 strip_h,
-                max_h,
             },
             window,
             cx,
         );
+
+        let orig_split = snap
+            .show_original
+            .then(|| self.render_orig_split(strip_h, max_h, window, cx));
+        let source_split = (showing && side_w.is_some())
+            .then(|| self.render_source_split(copy_pane_w, window, cx));
 
         div()
             .flex_1()
@@ -235,7 +240,10 @@ impl MainWindow {
                         )),
                 )
             })
-            .when(snap.show_original, |d| d.child(orig))
+            .when(snap.show_original, |d| {
+                d.child(orig)
+                    .when_some(orig_split, |d, split| d.child(split))
+            })
             .child({
                 let preview_pane = div()
                     .id("preview")
@@ -297,9 +305,15 @@ impl MainWindow {
                     .min_w_0()
                     .px_4()
                     .when(stacked, |d| {
-                        d.flex_col().py(px(12. - 4. * reveal)).gap(px(8. * reveal))
+                        let pad = px(12. - 4. * reveal);
+                        d.flex_col()
+                            .when(!snap.show_original, |d| d.pt(pad))
+                            .pb(pad)
+                            .gap(px(8. * reveal))
                     })
-                    .when(!stacked, |d| d.py_3())
+                    .when(!stacked, |d| {
+                        d.when(!snap.show_original, |d| d.pt_3()).pb_3()
+                    })
                     .when(showing, |d| {
                         let pane = div()
                             .flex()
@@ -321,9 +335,7 @@ impl MainWindow {
                                 window,
                                 cx,
                             ))
-                            .when(side_w.is_some(), |d| {
-                                d.child(self.render_source_split(copy_pane_w, cx))
-                            })
+                            .when_some(source_split, |d, split| d.child(split))
                             .when(!source_open, |d| {
                                 d.child(div().absolute().inset_0().occlude())
                             });
@@ -496,36 +508,60 @@ impl MainWindow {
             .continuous_frame(theme::RADIUS_PANEL)
     }
 
-    fn render_source_split(&self, pane_w: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_source_split(
+        &self,
+        pane_w: f32,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let start_split = self.source_panel.split;
-        div()
+        let active = self.window_drag.as_ref().is_some_and(WindowDrag::is_source);
+        let hovered = self.source_panel.split_hover && !window.last_input_was_touch();
+        let handle = div()
             .id("source-split")
             .relative()
             .w(px(SOURCE_SPLITTER_W))
             .min_h_0()
             .cursor(CursorStyle::ResizeLeftRight)
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.source_panel.split_hover != *hovered {
+                    this.source_panel.split_hover = *hovered;
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    this.window_drag = Some(WindowDrag::Source {
-                        start_x: f32::from(ev.position.x),
-                        start_pct: start_split,
-                        work_w: pane_w.max(1.0),
-                    });
+                    if ev.click_count >= 2 {
+                        this.source_panel.split = 0.5;
+                    } else {
+                        this.window_drag = Some(WindowDrag::Source {
+                            start_x: f32::from(ev.position.x),
+                            start_pct: start_split,
+                            work_w: pane_w.max(1.0),
+                        });
+                    }
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(2.))
-                    .top_0()
-                    .bottom_0()
-                    .w(px(4.))
-                    .rounded_full()
-                    .bg(rgb(theme::TRACK_OFF)),
-            )
+            );
+        decorate_splitter(
+            handle,
+            SplitterSpec {
+                id: "source-split",
+                axis: SplitterAxis::Vertical,
+                quiet_rest: false,
+                guide_at_start: false,
+                guide_inset: 16.,
+                rest_len: 32.,
+                hover_len: 48.,
+                active_len: 64.,
+            },
+            hovered,
+            active,
+            window,
+            cx,
+        )
     }
 
     fn render_copy_rows(
@@ -764,10 +800,10 @@ mod tests {
 
     #[test]
     fn preview_column_accounts_for_source_split() {
-        assert_eq!(preview_column(800., Some(400.), 720.), 374.);
+        assert_eq!(preview_column(800., Some(400.), 720.), 370.);
         let side_w = source_panel_width(716., true, 0.38);
         assert!(side_w.is_some());
-        assert_eq!(preview_column(716., side_w, 720.), 418.);
+        assert_eq!(preview_column(716., side_w, 720.), 414.);
     }
 
     #[test]

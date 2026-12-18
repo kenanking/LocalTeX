@@ -183,8 +183,10 @@ fn default_true() -> bool {
     true
 }
 
+pub(crate) const DEFAULT_SIDEBAR_WIDTH: f32 = 232.0;
+
 fn default_sidebar_width() -> f32 {
-    232.0
+    DEFAULT_SIDEBAR_WIDTH
 }
 
 fn default_orig_strip_h() -> f32 {

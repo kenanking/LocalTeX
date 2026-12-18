@@ -27,6 +27,8 @@ pub const ACCENT_BORDER: u32 = 0xbfdbfe;
 pub const ON_ACCENT: u32 = 0xffffff;
 /// Off-state track for toggle switches.
 pub const TRACK_OFF: u32 = 0xd5d5da;
+/// Neutral ink used for subtle splitter grabbers.
+pub const SPLITTER_INK: u32 = 0x18181b;
 /// Neutral segment in composition bars (the part that is not ours).
 pub const SEG_NEUTRAL: u32 = 0x94a3b8;
 

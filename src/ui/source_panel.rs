@@ -11,6 +11,7 @@ pub(crate) struct SourceBinding {
     bound: Option<Uuid>,
     last: String,
     pub(crate) split: f32,
+    pub(crate) split_hover: bool,
     pub(crate) side_width: Option<f32>,
     flush_task: Option<gpui::Task<()>>,
     pub(crate) lang: &'static str,
@@ -25,6 +26,7 @@ impl SourceBinding {
             bound: None,
             last: String::new(),
             split: 0.38,
+            split_hover: false,
             side_width: None,
             flush_task: None,
             lang: "LaTeX",
@@ -73,6 +75,7 @@ impl MainWindow {
             self.flush_source(cx);
         }
         self.source_panel.open = false;
+        self.source_panel.split_hover = false;
         self.source_panel.expand_history = false;
         self.source_panel.bound = None;
     }

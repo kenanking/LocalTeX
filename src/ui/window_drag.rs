@@ -1,8 +1,147 @@
-use gpui::{App, Bounds, Element, Entity, GlobalElementId, LayoutId, MouseButton, Style, Window};
+use gpui::{
+    App, Bounds, Element, Entity, GlobalElementId, LayoutId, MouseButton, Rgba, Style, Window, div,
+    prelude::*, px, rgb,
+};
 
 use super::main_window::MainWindow;
+use super::motion;
 use super::orig_view::clamp_strip_h;
 use super::scroll::attach_capture_mouse;
+use super::theme;
+
+pub(crate) const SPLITTER_HIT: f32 = 12.0;
+
+#[derive(Clone, Copy)]
+pub(crate) enum SplitterAxis {
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SplitterSpec {
+    pub id: &'static str,
+    pub axis: SplitterAxis,
+    pub quiet_rest: bool,
+    /// When true, the 1px guide line sits on the leading edge (`left_0`) while
+    /// the pill stays centered in the trailing gutter (used by the sidebar so it
+    /// never collides with the inner scrollbar).
+    pub guide_at_start: bool,
+    pub guide_inset: f32,
+    pub rest_len: f32,
+    pub hover_len: f32,
+    pub active_len: f32,
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    Rgba {
+        r: lerp(a.r, b.r, t),
+        g: lerp(a.g, b.g, t),
+        b: lerp(a.b, b.b, t),
+        a: lerp(a.a, b.a, t),
+    }
+}
+
+/// Decorate a splitter hit container with a centered micro-pill grabber and an
+/// inset hover/drag guide line.
+pub(crate) fn decorate_splitter<D: ParentElement + Styled + FluentBuilder>(
+    container: D,
+    spec: SplitterSpec,
+    hovered: bool,
+    active: bool,
+    window: &mut Window,
+    cx: &App,
+) -> D {
+    let hover_t = motion::value(
+        (spec.id, 0u32),
+        f32::from(hovered || active),
+        motion::QUICK,
+        window,
+        cx,
+    );
+    let active_t = motion::value(
+        (spec.id, 1u32),
+        f32::from(active),
+        motion::QUICK,
+        window,
+        cx,
+    );
+
+    let len = lerp(
+        lerp(spec.rest_len, spec.hover_len, hover_t),
+        spec.active_len,
+        active_t,
+    );
+    let rest_alpha = if spec.quiet_rest { 0.0 } else { 0.22 };
+    let rest = Rgba {
+        a: rest_alpha,
+        ..rgb(theme::SPLITTER_INK)
+    };
+    let hover = Rgba {
+        a: 0.44,
+        ..rgb(theme::SPLITTER_INK)
+    };
+    let active_color = rgb(theme::ACCENT);
+    let pill_color = mix_rgba(mix_rgba(rest, hover, hover_t), active_color, active_t);
+
+    let guide_hover = if spec.guide_at_start {
+        Rgba {
+            a: 0.22,
+            ..rgb(theme::SPLITTER_INK)
+        }
+    } else {
+        Rgba {
+            a: 1.0,
+            ..rgb(theme::BORDER)
+        }
+    };
+    let guide_active = Rgba {
+        a: 0.28,
+        ..rgb(theme::ACCENT)
+    };
+    let guide_color = mix_rgba(
+        Rgba {
+            a: 0.0,
+            ..guide_hover
+        },
+        mix_rgba(guide_hover, guide_active, active_t),
+        hover_t,
+    );
+
+    let guide = match spec.axis {
+        SplitterAxis::Vertical => div()
+            .absolute()
+            .when(spec.guide_at_start, |d| d.left_0())
+            .w(px(1.))
+            .top(px(spec.guide_inset))
+            .bottom(px(spec.guide_inset))
+            .rounded_full()
+            .bg(guide_color),
+        SplitterAxis::Horizontal => div()
+            .absolute()
+            .h(px(1.))
+            .left(px(spec.guide_inset))
+            .right(px(spec.guide_inset))
+            .rounded_full()
+            .bg(guide_color),
+    };
+
+    let pill = match spec.axis {
+        SplitterAxis::Vertical => div().w(px(3.)).h(px(len)).rounded_full().bg(pill_color),
+        SplitterAxis::Horizontal => div().w(px(len)).h(px(3.)).rounded_full().bg(pill_color),
+    };
+
+    container
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(spec.guide_at_start, |d| d.pl(px(1.)))
+        .when(hover_t > 0.0, |d| d.child(guide))
+        .when(pill_color.a > 0.0, |d| d.child(pill))
+}
 
 pub(crate) enum WindowDrag {
     Strip {
@@ -24,6 +163,14 @@ pub(crate) enum WindowDrag {
 impl WindowDrag {
     pub fn is_strip(&self) -> bool {
         matches!(self, Self::Strip { .. })
+    }
+
+    pub fn is_source(&self) -> bool {
+        matches!(self, Self::Source { .. })
+    }
+
+    pub fn is_sidebar(&self) -> bool {
+        matches!(self, Self::Sidebar { .. })
     }
 
     pub fn persist_on_end(&self) -> bool {

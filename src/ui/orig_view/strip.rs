@@ -10,7 +10,9 @@ use super::super::main_window::MainWindow;
 use super::super::motion;
 use super::super::theme;
 use super::super::widgets::{IconKind, missing_image_slot};
-use super::super::window_drag::WindowDrag;
+use super::super::window_drag::{
+    SPLITTER_HIT, SplitterAxis, SplitterSpec, WindowDrag, decorate_splitter,
+};
 use super::chrome::{orig_action_capsule, orig_hud_disc};
 use crate::i18n::t;
 use crate::ui::corners::ContinuousCorners;
@@ -19,6 +21,7 @@ pub const STRIP_MIN: f32 = 64.0;
 pub const STRIP_DEFAULT: f32 = 96.0;
 pub const STRIP_AUTO_CAP: f32 = 280.0;
 pub const STRIP_MIN_PREVIEW: f32 = 168.0;
+const STRIP_IMAGE_PAD: f32 = 6.0;
 
 pub struct OrigStrip {
     doc: Option<Uuid>,
@@ -52,7 +55,6 @@ pub(crate) struct OrigStripFrame {
     pub reveal_enabled: bool,
     pub missing: bool,
     pub strip_h: f32,
-    pub max_h: f32,
 }
 
 impl MainWindow {
@@ -69,27 +71,11 @@ impl MainWindow {
             reveal_enabled,
             missing,
             strip_h,
-            max_h,
         } = frame;
-        let split_on =
-            self.orig_strip.split_hover || self.window_drag.as_ref().is_some_and(|d| d.is_strip());
         let card = if missing {
             missing_image_slot(px(720.), px(strip_h), theme::RADIUS_PANEL)
                 .id("orig-thumb")
                 .size_full()
-                .when(split_on, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(8.))
-                            .right(px(8.))
-                            .bottom_0()
-                            .h(px(2.))
-                            .rounded_full()
-                            .bg(rgb(theme::ACCENT)),
-                    )
-                })
-                .child(self.orig_strip_handle(strip_h, max_h, cx))
                 .into_any()
         } else {
             let entity = cx.entity();
@@ -121,8 +107,14 @@ impl MainWindow {
                         canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                let fitted =
-                                    ObjectFit::Contain.get_bounds(bounds, img_data.size(0));
+                                let inset = bounds.inset(px(STRIP_IMAGE_PAD));
+                                let inner =
+                                    if inset.size.width > px(0.) && inset.size.height > px(0.) {
+                                        inset
+                                    } else {
+                                        bounds
+                                    };
+                                let fitted = ObjectFit::Contain.get_bounds(inner, img_data.size(0));
                                 image_bounds.set(fitted);
                                 window
                                     .paint_image(
@@ -147,10 +139,7 @@ impl MainWindow {
                             .role(gpui::Role::Button)
                             .aria_label(t("orig.open"))
                             .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .bottom(px(12.))
+                            .inset_0()
                             .occlude()
                             .cursor_pointer()
                             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -205,19 +194,6 @@ impl MainWindow {
                             }),
                     )
                 })
-                .when(split_on, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(8.))
-                            .right(px(8.))
-                            .bottom_0()
-                            .h(px(2.))
-                            .rounded_full()
-                            .bg(rgb(theme::ACCENT)),
-                    )
-                })
-                .child(self.orig_strip_handle(strip_h, max_h, cx))
                 .continuous_frame(theme::RADIUS_PANEL)
                 .into_any()
         };
@@ -232,20 +208,21 @@ impl MainWindow {
             .child(card)
     }
 
-    fn orig_strip_handle(
+    pub(crate) fn render_orig_split(
         &self,
         strip_h: f32,
         max_h: f32,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        div()
+        let active = self.window_drag.as_ref().is_some_and(WindowDrag::is_strip);
+        let hovered = self.orig_strip.split_hover && !window.last_input_was_touch();
+        let handle = div()
             .id("orig-strip-resize")
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .h(px(12.))
-            .occlude()
+            .relative()
+            .mx_4()
+            .h(px(SPLITTER_HIT))
+            .flex_none()
             .cursor(CursorStyle::ResizeUpDown)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if this.orig_strip.split_hover != *hovered {
@@ -257,7 +234,13 @@ impl MainWindow {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     if ev.click_count >= 2 {
-                        let next = STRIP_AUTO_CAP.min(max_h);
+                        let expanded = STRIP_AUTO_CAP.min(max_h);
+                        let collapsed = STRIP_DEFAULT.min(max_h);
+                        let next = if (strip_h - expanded).abs() < 4. {
+                            collapsed
+                        } else {
+                            expanded
+                        };
                         this.state.update(cx, |s, cx| {
                             s.prefs.orig_strip_h = next;
                             s.persist_prefs();
@@ -273,7 +256,24 @@ impl MainWindow {
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            )
+            );
+        decorate_splitter(
+            handle,
+            SplitterSpec {
+                id: "orig-strip-resize",
+                axis: SplitterAxis::Horizontal,
+                quiet_rest: false,
+                guide_at_start: false,
+                guide_inset: 16.,
+                rest_len: 36.,
+                hover_len: 56.,
+                active_len: 72.,
+            },
+            hovered,
+            active,
+            window,
+            cx,
+        )
     }
 }
 
@@ -284,9 +284,10 @@ pub fn clamp_strip_h(h: f32, max_h: f32) -> f32 {
 }
 
 pub fn max_strip_h(workspace_h: f32, copy_h: f32, img_w: f32, img_h: f32, pane_w: f32) -> f32 {
-    // The strip includes 12 px above the image and a 1 px border on each side.
+    // The strip includes 12 px above the card, a 1 px border and STRIP_IMAGE_PAD on each side.
+    let frame = 2. * (1. + STRIP_IMAGE_PAD);
     let fitted = if img_w > 0. {
-        ((pane_w - 2.) * img_h / img_w).ceil() + 14.
+        ((pane_w - frame).max(0.) * img_h / img_w).ceil() + 12. + frame
     } else {
         STRIP_DEFAULT
     };
@@ -300,7 +301,7 @@ mod tests {
 
     #[test]
     fn wide_image_auto_height_near_natural() {
-        assert_eq!(max_strip_h(488., 72., 757., 107., 536.), 90.);
+        assert_eq!(max_strip_h(488., 72., 757., 107., 536.), 100.);
     }
 
     #[test]

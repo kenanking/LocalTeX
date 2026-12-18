@@ -18,7 +18,7 @@ use super::widgets::{
     Control, IconBtnSize, IconKind, ghost_btn, icon_btn_sized, missing_image_slot, section_label,
     seg_item, segmented,
 };
-use super::window_drag::WindowDrag;
+use super::window_drag::{SplitterAxis, SplitterSpec, WindowDrag, decorate_splitter};
 use crate::cache::{ROW_HEIGHT_PX, THUMB_VIEWPORT_MULT};
 use crate::doc::ImageSlot;
 use crate::i18n::t;
@@ -106,6 +106,8 @@ pub(crate) struct HistoryPane {
     pub area: ScrollArea,
     last_count: Option<usize>,
     arriving: Option<(Uuid, Instant)>,
+    pub(crate) split_hover: bool,
+    pub(crate) split_x: Option<f32>,
 }
 
 impl HistoryPane {
@@ -118,6 +120,8 @@ impl HistoryPane {
             area,
             last_count: None,
             arriving: None,
+            split_hover: false,
+            split_x: None,
         }
     }
 }
@@ -384,29 +388,9 @@ impl MainWindow {
 
         list = list.child(wrap);
 
-        if !collapsed {
-            // Drag handle on the border; moves land on the window root (main.rs
-            // render) so the drag survives leaving this 8px strip.
-            list = list.child(
-                div()
-                    .id("sidebar-resize")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right(px(-8.))
-                    .w(px(8.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                            this.window_drag = Some(WindowDrag::Sidebar {
-                                start_x: f32::from(ev.position.x),
-                                start_w: width,
-                            });
-                            cx.stop_propagation();
-                        }),
-                    ),
-            );
+        self.history.split_x = (!collapsed && open >= 1.).then_some(width);
+        if self.history.split_x.is_none() {
+            self.history.split_hover = false;
         }
 
         let opacity = if collapsed {
@@ -422,6 +406,71 @@ impl MainWindow {
             .bg(rgb(theme::BG))
             .when(open < 1., |d| d.overflow_hidden())
             .child(list.opacity(opacity))
+    }
+
+    pub(crate) fn render_sidebar_split(
+        &self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let active = self
+            .window_drag
+            .as_ref()
+            .is_some_and(WindowDrag::is_sidebar);
+        let hovered = self.history.split_hover && !window.last_input_was_touch();
+        // Starts on the 1px border and extends into the detail pane's left gutter
+        // so hover/drag and the grabber pill never overlap the inner scrollbar.
+        let handle = div()
+            .id("sidebar-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(width - 1.))
+            .w(px(DETAIL_GUTTERS / 2. + 1.))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.history.split_hover != *hovered {
+                    this.history.split_hover = *hovered;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    if ev.click_count >= 2 {
+                        this.state.update(cx, |s, cx| {
+                            s.prefs.sidebar_width = crate::prefs::DEFAULT_SIDEBAR_WIDTH;
+                            s.persist_prefs();
+                            cx.notify();
+                        });
+                    } else {
+                        this.window_drag = Some(WindowDrag::Sidebar {
+                            start_x: f32::from(ev.position.x),
+                            start_w: width,
+                        });
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
+        decorate_splitter(
+            handle,
+            SplitterSpec {
+                id: "sidebar-resize",
+                axis: SplitterAxis::Vertical,
+                quiet_rest: true,
+                guide_at_start: true,
+                guide_inset: 0.,
+                rest_len: 28.,
+                hover_len: 44.,
+                active_len: 56.,
+            },
+            hovered,
+            active,
+            window,
+            cx,
+        )
     }
 
     fn render_history_header(
