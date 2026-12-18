@@ -1,6 +1,6 @@
 [package]
 name = "localtex"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 authors = ["Yan Tang"]
 description = "Offline screenshot OCR: snip the screen, get Markdown or LaTeX"
