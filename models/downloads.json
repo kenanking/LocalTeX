@@ -1,13 +1,13 @@
 [
   {
-    "id": "opendoc_dynamic_int8_20260903_d8c4e76",
-    "size": 225990687,
-    "sha256": "89ea26345cd8ab84956ad4df9ca6dcfa442d34fd21918631a8b80bc18ed56869",
-    "unpacked": 255625702,
+    "id": "opendoc_v4layout_qdq_int8_20261219_984de5a",
+    "size": 223630055,
+    "sha256": "14ac358bb74fbcbc22e1ba298d9564317cb260921b17d83e9358fc8eb3eb0841",
+    "unpacked": 256397708,
     "files": {
-      "layout.onnx": "21eb60d0ac5b1f410724d5b0506be767ed22a053d0cf795f4b77548e1a325230",
-      "encoder.onnx": "187a0832ab0059c1fd203544f789e31b8d75bddf52e84c0de2e6e3f13af6b4e6",
-      "decoder.onnx": "8198083d60bc0a322970efabba3a9b10162b23ead7a035d24bb4278b938cf7d7",
+      "layout.onnx": "ca81210283fee631839e88b0d5d4bda2dccfb178b86c70c293896df6b58e4d8e",
+      "encoder.onnx": "67040e72241de0494294eca26520ad74cb379e794e9c0c59239fded4e3e8ff41",
+      "decoder.onnx": "38c5db075a5ec0daca976a0c8972e15b7e4c5a55039fc9bc4a610c6d5624f3d9",
       "unirec_tokenizer_mapping.json": "769c66284765415c022ec213ea7b5e5266824aef5c5ea61d72b9ef087da525cc"
     }
   },

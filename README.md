@@ -35,7 +35,7 @@ Check [Releases](https://github.com/kenanking/LocalTeX/releases) for available b
 | Linux Wayland | Not supported; use an X11 session |
 | macOS | Outside the supported platforms |
 
-Download the screenshot model (226 MB) from the home screen. The drawing board offers the handwriting model separately (20.2 MB). **Settings → System** lets you pause, resume, and check for model updates. LocalTeX reuses compatible installed models and recognizes content offline. For an offline setup, [preload the models](docs/development.md#models).
+Download the screenshot model (224 MB) from the home screen. The drawing board offers the handwriting model separately (20.2 MB). **Settings → System** lets you pause, resume, and check for model updates. LocalTeX reuses compatible installed models and recognizes content offline. For an offline setup, [preload the models](docs/development.md#models).
 
 **Settings → About** controls app updates. LocalTeX checks GitHub at startup and every six hours. You can turn off automatic checks or opt in to background downloads. Installing always requires your confirmation.
 
@@ -56,7 +56,7 @@ For AppImage updates, save the file in a writable folder, mark it executable, an
 
 ## For developers
 
-LocalTeX is a single Rust package built with [GPUI](https://github.com/zed-industries/gpui). Recognition uses local ONNX models: PP-DocLayoutV2 + UniRec-0.1B for images, and a separate stroke-based model for the drawing board.
+LocalTeX is a single Rust package built with [GPUI](https://github.com/zed-industries/gpui). Recognition uses local ONNX models: PP-DocLayoutV4 + UniRec-0.1B for images, and a separate stroke-based model for the drawing board.
 
 - [Development guide](docs/development.md): prerequisites, build/run commands, model setup, checks, packaging, and project layout.
 - [Agent guide](AGENTS.md): project conventions and platform constraints.

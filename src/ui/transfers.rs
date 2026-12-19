@@ -342,7 +342,7 @@ mod tests {
 
     #[test]
     fn download_numbers_are_decimal_and_never_round_up_to_complete() {
-        assert_eq!(mb(225990687), "226 MB");
+        assert_eq!(mb(223630055), "223.6 MB");
         assert_eq!(mb(20248824), "20.2 MB");
         assert_eq!(percent(99999, 100000), "99%");
         assert_eq!(percent(100000, 100000), "100%");
