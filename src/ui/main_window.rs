@@ -60,6 +60,8 @@ pub(crate) struct PreviewPane {
     pub(crate) vscroll: ScrollArea,
     nested: HashMap<String, ScrollArea>,
     pub(crate) sel: Rc<RefCell<PreviewSel>>,
+    /// Key of the error-detail block whose copy button just flashed.
+    pub(crate) error_copied: Rc<RefCell<Option<String>>>,
     doc: Option<Uuid>,
 }
 
@@ -71,6 +73,7 @@ impl PreviewPane {
             vscroll: ScrollArea::default(),
             nested: HashMap::new(),
             sel: Rc::new(RefCell::new(PreviewSel::default())),
+            error_copied: Rc::new(RefCell::new(None)),
             doc: None,
         }
     }
@@ -83,6 +86,7 @@ impl PreviewPane {
         self.nested.clear();
         self.doc = Some(doc_id);
         self.sel.borrow_mut().clear();
+        *self.error_copied.borrow_mut() = None;
     }
 
     pub(crate) fn nested_scroll(&mut self, key: String) -> ScrollArea {

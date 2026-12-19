@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use gpui::{
     AnyElement, App, Context, EntityId, MouseButton, SharedString, canvas, div, prelude::*, px, rgb,
 };
 
 use super::main_window::MainWindow;
 use super::scroll::{Bar, h_scroll_pane, hscroll_should_center};
-use super::selectable::{selectable_run, selectable_text};
+use super::selectable::{SelectBlock, selectable_text, selection_area, selection_controller};
 use super::theme;
 use super::widgets::btn;
 use crate::doc::DocStatus;
@@ -50,6 +52,23 @@ struct PreviewRenderContext {
     font: ContentFontSize,
 }
 
+/// Where a source-failure text run sits in the ordered selection units.
+struct SourceBinding {
+    key: String,
+    offset: usize,
+    /// Top-level failure cards own a full selectable area; an inline failure
+    /// inside a paragraph is already covered by the paragraph's area.
+    area: bool,
+}
+
+/// Inputs for one preview failure card.
+struct FailureBlock {
+    id: String,
+    source: String,
+    error: Option<String>,
+    binding: Option<SourceBinding>,
+}
+
 impl MainWindow {
     pub(crate) fn preview_element(
         &mut self,
@@ -58,6 +77,7 @@ impl MainWindow {
         pane_w: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.preview.sel.borrow_mut().begin_frame();
         if let Some(doc) = self.state.read(cx).doc(doc_id) {
             if let Some(error) = doc
                 .source_error
@@ -67,14 +87,22 @@ impl MainWindow {
                 let source = doc.raw_text.clone().unwrap_or_default();
                 let error = error.clone();
                 let font = self.state.read(cx).prefs.content_font;
-                self.preview
-                    .sel
-                    .borrow_mut()
-                    .set_flow(vec![("source-error".into(), source.clone().into())]);
+                let mut units = vec![SelectBlock::flow("source-error", source.clone())];
+                if !error.trim().is_empty() {
+                    units.push(SelectBlock::flow("source-error-diag", error.clone()));
+                }
+                self.preview.sel.borrow_mut().set_blocks(units);
                 return self.render_source_failure(
-                    "source-error".into(),
-                    source,
-                    Some(error),
+                    FailureBlock {
+                        id: "source-error".into(),
+                        source,
+                        error: Some(error),
+                        binding: Some(SourceBinding {
+                            key: "source-error".into(),
+                            offset: 0,
+                            area: true,
+                        }),
+                    },
                     font,
                     cx,
                 );
@@ -101,7 +129,7 @@ impl MainWindow {
         };
 
         if blocks.is_empty() {
-            self.preview.sel.borrow_mut().set_flow(Vec::new());
+            self.preview.sel.borrow_mut().set_blocks(Vec::new());
             let msg = match status {
                 DocStatus::Recognizing => t("detail.recognizing"),
                 DocStatus::Ready if has_derived => t("detail.no_preview_yet"),
@@ -161,7 +189,7 @@ impl MainWindow {
         if let [PreviewBlock::Display { math, eqno: None }] = blocks.as_ref()
             && hscroll_should_center(math.width, pane_w)
         {
-            self.preview.sel.borrow_mut().set_flow(Vec::new());
+            self.preview.sel.borrow_mut().set_blocks(Vec::new());
             return div()
                 .w_full()
                 .flex_none()
@@ -198,7 +226,7 @@ impl MainWindow {
                 let sel = self.preview.sel.clone();
                 let view = cx.entity_id();
                 move |event, _, cx| {
-                    if event.button != MouseButton::Left {
+                    if event.button != MouseButton::Left || event.modifiers.shift {
                         return;
                     }
                     let mut state = sel.borrow_mut();
@@ -210,28 +238,31 @@ impl MainWindow {
                 }
             });
 
-        if self.preview.draft.is_none() {
-            let flow: Vec<(String, SharedString)> = blocks
-                .iter()
-                .enumerate()
-                .filter_map(|(i, block)| match block {
-                    PreviewBlock::Paragraph(segs)
-                    | PreviewBlock::Heading { segs, .. }
-                    | PreviewBlock::Caption(segs) => {
-                        Some((format!("p-{i}"), concat_inline_segs(segs).0.into()))
-                    }
-                    PreviewBlock::Fallback(text) | PreviewBlock::Error { source: text, .. } => {
-                        Some((format!("f-{i}"), text.clone().into()))
-                    }
-                    PreviewBlock::Display { .. } | PreviewBlock::Table(_) => None,
-                })
-                .collect();
-            self.preview.sel.borrow_mut().set_flow(flow);
-        }
+        let raw_override = if self
+            .media
+            .derived
+            .as_ref()
+            .is_some_and(|d| d.preview.len() == 1)
+        {
+            self.state
+                .read(cx)
+                .selected_doc()
+                .and_then(|doc| doc.raw_text.clone())
+        } else {
+            None
+        };
+        let show_diagnostics = self.source_feedback_current(cx);
+        let units = if self.preview.draft.is_none() {
+            selection_blocks(&blocks, raw_override.as_deref(), show_diagnostics)
+        } else {
+            Vec::new()
+        };
+        self.preview.sel.borrow_mut().set_blocks(units);
 
         for (i, block) in blocks.iter().enumerate() {
             col = col.child(self.render_preview_block(i, block, view, pane_w, font, cx));
         }
+        col = col.child(selection_controller(self.preview.sel.clone(), view));
         col.into_any_element()
     }
 
@@ -245,11 +276,14 @@ impl MainWindow {
         cx: &mut App,
     ) -> impl IntoElement + use<> {
         let m = font.metrics();
+        let sel = self.preview.sel.clone();
         match block {
             PreviewBlock::Paragraph(segs) => {
                 let has_math = segs_have_glyphs(segs);
+                let key = format!("p-{i}");
                 div()
-                    .id(SharedString::from(format!("p-{i}")))
+                    .id(SharedString::from(key.clone()))
+                    .relative()
                     .w_full()
                     .min_w_0()
                     .when(!has_math, |d| {
@@ -258,13 +292,16 @@ impl MainWindow {
                             .text_color(rgb(theme::INK))
                             .whitespace_normal()
                     })
-                    .child(self.render_segs(format!("p-{i}"), segs, true, font, cx))
+                    .child(self.render_segs(key.clone(), (&key, 0), segs, true, font, cx))
+                    .child(selection_area(key, sel))
                     .into_any()
             }
             PreviewBlock::Heading { role, segs } => {
                 let doc_title = *role == crate::doc::BlockRole::DocTitle;
+                let key = format!("p-{i}");
                 div()
-                    .id(SharedString::from(format!("p-{i}")))
+                    .id(SharedString::from(key.clone()))
+                    .relative()
                     .w_full()
                     .min_w_0()
                     .text_color(rgb(theme::INK))
@@ -284,17 +321,23 @@ impl MainWindow {
                             .line_height(px(m.heading_line))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                     })
-                    .child(self.render_segs(format!("p-{i}"), segs, false, font, cx))
+                    .child(self.render_segs(key.clone(), (&key, 0), segs, false, font, cx))
+                    .child(selection_area(key, sel))
                     .into_any()
             }
-            PreviewBlock::Caption(segs) => div()
-                .id(SharedString::from(format!("p-{i}")))
-                .w_full()
-                .min_w_0()
-                .text_size(px(m.caption))
-                .text_color(rgb(theme::MUTED))
-                .child(self.render_segs(format!("p-{i}"), segs, false, font, cx))
-                .into_any(),
+            PreviewBlock::Caption(segs) => {
+                let key = format!("p-{i}");
+                div()
+                    .id(SharedString::from(key.clone()))
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(m.caption))
+                    .text_color(rgb(theme::MUTED))
+                    .child(self.render_segs(key.clone(), (&key, 0), segs, false, font, cx))
+                    .child(selection_area(key, sel))
+                    .into_any()
+            }
             PreviewBlock::Display { math, eqno } => self.render_display_math(
                 i,
                 math,
@@ -323,10 +366,18 @@ impl MainWindow {
                 for cell in &layout.cells {
                     for (j, seg) in cell.segs.iter().enumerate() {
                         if let InlineSeg::Error { source, error } = seg {
+                            let id = format!("table-error-{i}-{}-{}-{j}", cell.row, cell.col);
                             column = column.child(self.render_source_failure(
-                                format!("table-error-{i}-{}-{}-{j}", cell.row, cell.col),
-                                source.clone(),
-                                Some(error.clone()),
+                                FailureBlock {
+                                    source: source.clone(),
+                                    error: Some(error.clone()),
+                                    binding: Some(SourceBinding {
+                                        key: id.clone(),
+                                        offset: 0,
+                                        area: true,
+                                    }),
+                                    id,
+                                },
                                 font,
                                 cx,
                             ));
@@ -336,26 +387,67 @@ impl MainWindow {
                 column.into_any()
             }
             PreviewBlock::Fallback(text) => {
-                self.render_source_failure(format!("f-{i}"), text.clone(), None, font, cx)
+                let key = format!("f-{i}");
+                self.render_source_failure(
+                    FailureBlock {
+                        id: key.clone(),
+                        source: text.clone(),
+                        error: None,
+                        binding: Some(SourceBinding {
+                            key,
+                            offset: 0,
+                            area: true,
+                        }),
+                    },
+                    font,
+                    cx,
+                )
             }
-            PreviewBlock::Error { source, error } => self.render_source_failure(
-                format!("f-{i}"),
-                source.clone(),
-                Some(error.clone()),
-                font,
-                cx,
-            ),
+            PreviewBlock::Error { source, error } => {
+                let key = format!("f-{i}");
+                self.render_source_failure(
+                    FailureBlock {
+                        id: key.clone(),
+                        source: source.clone(),
+                        error: Some(error.clone()),
+                        binding: Some(SourceBinding {
+                            key,
+                            offset: 0,
+                            area: true,
+                        }),
+                    },
+                    font,
+                    cx,
+                )
+            }
         }
+    }
+
+    fn source_feedback_current(&self, cx: &App) -> bool {
+        self.state.read(cx).selected_doc().is_some_and(|doc| {
+            !doc.source_pending
+                && doc.source_feedback_ready()
+                && (doc.source_error.is_some()
+                    || self
+                        .media
+                        .derived
+                        .as_ref()
+                        .is_some_and(|d| d.id == doc.id && d.revision == doc.revision))
+        })
     }
 
     fn render_source_failure(
         &mut self,
-        id: String,
-        source: String,
-        error: Option<String>,
+        failure: FailureBlock,
         font: ContentFontSize,
         cx: &App,
     ) -> AnyElement {
+        let FailureBlock {
+            id,
+            source,
+            error,
+            binding,
+        } = failure;
         let source = if id.starts_with("f-")
             && self
                 .media
@@ -371,18 +463,34 @@ impl MainWindow {
         } else {
             source
         };
-        let current = self.state.read(cx).selected_doc().is_some_and(|doc| {
-            !doc.source_pending
-                && doc.source_feedback_ready()
-                && (doc.source_error.is_some()
-                    || self
-                        .media
-                        .derived
-                        .as_ref()
-                        .is_some_and(|d| d.id == doc.id && d.revision == doc.revision))
-        });
+        let current = self.source_feedback_current(cx);
+        let diagnostics_key = format!("{id}-diag");
         let m = font.metrics();
         let copy = source.clone();
+        let source_text = if let Some(SourceBinding { key, offset, .. }) = &binding {
+            div()
+                .w_full()
+                .min_w_0()
+                .child(selectable_text(
+                    format!("{id}-source"),
+                    key.clone(),
+                    *offset,
+                    source.clone(),
+                    self.preview.sel.clone(),
+                ))
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
+                .min_w_0()
+                .child(SharedString::from(source.clone()))
+                .into_any_element()
+        };
+        let own_area = binding.as_ref().is_some_and(|binding| binding.area);
+        let area_key = binding
+            .as_ref()
+            .map(|binding| binding.key.clone())
+            .unwrap_or_else(|| id.clone());
         div()
             .w_full()
             .min_w_0()
@@ -436,6 +544,7 @@ impl MainWindow {
             })
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .min_w_0()
                     .p_3()
@@ -445,42 +554,123 @@ impl MainWindow {
                     .text_size(px(m.body))
                     .line_height(px(m.body_line))
                     .text_color(rgb(theme::INK))
-                    .child(selectable_text(
-                        id.clone(),
-                        source,
-                        self.preview.sel.clone(),
-                    )),
+                    .when(own_area, |d| {
+                        d.child(selection_area(area_key.clone(), self.preview.sel.clone()))
+                    })
+                    .child(source_text),
             )
             .when(current, |d| {
                 d.children(error.map(|error| {
                     let scroll = self.preview.nested_scroll(format!("{id}-error"));
+                    let feedback = self.preview.error_copied.clone();
+                    let copied = feedback.borrow().as_deref() == Some(diagnostics_key.as_str());
+                    let copy_error = error.clone();
+                    let copy_key = diagnostics_key.clone();
                     div()
-                        .relative()
                         .w_full()
                         .min_w_0()
-                        .pl_3()
-                        .border_l_1()
-                        .border_color(rgb(theme::BORDER))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
                         .child(
                             div()
-                                .id(SharedString::from(format!("{id}-error-scroll")))
                                 .w_full()
                                 .min_w_0()
-                                .max_h(px(108.))
-                                .pr(px(16.))
-                                .overflow_y_scroll()
-                                .track_scroll(&scroll.handle)
-                                .font_family(theme::SOURCE_FONT)
-                                .text_size(px(m.caption))
-                                .line_height(px(m.table_line))
-                                .text_color(rgb(theme::MUTED))
-                                .child(selectable_text(
-                                    format!("{id}-error"),
-                                    error,
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .font_family(theme::SOURCE_FONT)
+                                        .text_size(px(m.caption))
+                                        .line_height(px(m.table_line))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(theme::WARN))
+                                        .child(t("detail.error_details")),
+                                )
+                                .child(div().flex_shrink_0().child(
+                                    super::widgets::icon_btn_sized(
+                                        format!("{id}-error-copy"),
+                                        if copied {
+                                            super::widgets::IconKind::Check
+                                        } else {
+                                            super::widgets::IconKind::Copy
+                                        },
+                                        if copied {
+                                            t("detail.copied")
+                                        } else {
+                                            t("detail.copy_error")
+                                        },
+                                        copied,
+                                        true,
+                                        super::widgets::IconBtnSize {
+                                            hit: px(24.),
+                                            glyph: px(13.),
+                                            kbd: None,
+                                            group: crate::ui::tooltip::Group::Single,
+                                        },
+                                        move |window, cx| {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                                copy_error.clone(),
+                                            ));
+                                            *feedback.borrow_mut() = Some(copy_key.clone());
+                                            window.refresh();
+                                            let feedback = feedback.clone();
+                                            let copy_key = copy_key.clone();
+                                            cx.spawn(async move |cx| {
+                                                cx.background_executor()
+                                                    .timer(Duration::from_millis(1200))
+                                                    .await;
+                                                if feedback.borrow().as_deref()
+                                                    == Some(copy_key.as_str())
+                                                {
+                                                    *feedback.borrow_mut() = None;
+                                                    cx.update(|cx| cx.refresh_windows());
+                                                }
+                                            })
+                                            .detach();
+                                        },
+                                    ),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .min_w_0()
+                                .bg(rgb(theme::BG_SUNKEN))
+                                .continuous(theme::RADIUS_CONTROL)
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("{id}-error-scroll")))
+                                        .w_full()
+                                        .min_w_0()
+                                        .max_h(px(108.))
+                                        .pl(px(10.))
+                                        .pr(px(24.))
+                                        .py(px(7.))
+                                        .overflow_y_scroll()
+                                        .track_scroll(&scroll.handle)
+                                        .font_family(theme::SOURCE_FONT)
+                                        .text_size(px(m.caption))
+                                        .line_height(px(m.table_line))
+                                        .text_color(rgb(theme::MUTED))
+                                        .child(selectable_text(
+                                            format!("{id}-diag-text"),
+                                            diagnostics_key.clone(),
+                                            0,
+                                            error,
+                                            self.preview.sel.clone(),
+                                        )),
+                                )
+                                .child(scroll.overlay(Bar::Right(16.)))
+                                .child(selection_area(
+                                    diagnostics_key.clone(),
                                     self.preview.sel.clone(),
                                 )),
                         )
-                        .child(scroll.overlay(Bar::Right(16.)))
                 }))
             })
             .into_any_element()
@@ -581,6 +771,7 @@ impl MainWindow {
         font: ContentFontSize,
         cx: &mut App,
     ) -> impl IntoElement + use<> {
+        let sel = self.preview.sel.clone();
         let mut wrap = div()
             .id(SharedString::from(format!("tbl-{i}")))
             .relative()
@@ -594,7 +785,7 @@ impl MainWindow {
             .overflow_hidden();
         for cell in &layout.cells {
             let header = cell.header;
-            let lines = segs_lines(&cell.segs);
+            let lines = seg_lines_with_offsets(&cell.segs);
             let stacked = lines.len() > 1;
             let cell_id = format!("c-{i}-{}-{}", cell.row, cell.col);
             let body = if stacked {
@@ -605,9 +796,10 @@ impl MainWindow {
                     .flex_col()
                     .items_start()
                     .gap_0();
-                for (k, line) in lines.iter().enumerate() {
+                for (k, (base, line)) in lines.iter().enumerate() {
                     col = col.child(self.render_segs(
                         format!("{cell_id}-{k}"),
+                        (&cell_id, *base),
                         line,
                         false,
                         font,
@@ -616,12 +808,12 @@ impl MainWindow {
                 }
                 col.into_any()
             } else {
-                self.render_segs(cell_id.clone(), &cell.segs, false, font, cx)
+                self.render_segs(cell_id.clone(), (&cell_id, 0), &cell.segs, false, font, cx)
             };
             let is_bottom_edge = cell.y + cell.h >= layout.height - 2.0;
             wrap = wrap.child(
                 div()
-                    .id(SharedString::from(cell_id))
+                    .id(SharedString::from(cell_id.clone()))
                     .absolute()
                     .left(px(cell.x))
                     .top(px(cell.y))
@@ -646,7 +838,8 @@ impl MainWindow {
                     .when(!header, |d| d.text_color(rgb(theme::INK)))
                     .text_size(px(font.metrics().caption))
                     .line_height(px(font.metrics().table_line))
-                    .child(body),
+                    .child(body)
+                    .child(selection_area(cell_id, sel.clone())),
             );
         }
         wrap
@@ -655,11 +848,13 @@ impl MainWindow {
     fn render_segs(
         &mut self,
         id: String,
+        place: (&str, usize),
         segs: &[InlineSeg],
         paragraph: bool,
         font: ContentFontSize,
         cx: &mut App,
     ) -> AnyElement {
+        let (key, base) = place;
         let active = self.preview.draft.as_ref().is_some_and(|frame| {
             frame.streaming_text
                 && id == format!("p-{}", frame.blocks.len() - 1)
@@ -680,15 +875,13 @@ impl MainWindow {
                 .child(if self.preview.draft.is_some() {
                     draft_text(text, if active { 0 } else { FADE.len() })
                 } else {
-                    selectable_text(id, text, self.preview.sel.clone()).into_any_element()
+                    selectable_text(id, key.to_string(), base, text, self.preview.sel.clone())
+                        .into_any_element()
                 })
                 .into_any();
         }
-        let selection = self
-            .preview
-            .draft
-            .is_none()
-            .then(|| concat_inline_segs(segs));
+        let selectable = self.preview.draft.is_none();
+        let (_, ranges) = concat_inline_segs(segs);
         let m = font.metrics();
         let table_cell = id.starts_with("c-");
         let mut row = div()
@@ -718,26 +911,26 @@ impl MainWindow {
         let mut before_punctuation = None;
         for (j, seg) in segs.iter().enumerate() {
             let glue = next_text_starts_with_space(segs.get(j + 1));
-            let math_on = selection.as_ref().is_some_and(|(para_text, ranges)| {
+            let math_on = selectable && {
+                let seg_range = (base + ranges[j].start)..(base + ranges[j].end);
                 sel.borrow()
-                    .span_in(&id, para_text.len())
-                    .is_some_and(|r| ranges_overlap(&r, &ranges[j]))
-            });
+                    .span_in(key)
+                    .is_some_and(|r| ranges_overlap(&r, &seg_range))
+            };
             let text_run = |k: usize, off: usize, tok: String| {
                 let run = div()
                     .flex_shrink_0()
                     .text_size(px(font_size))
                     .line_height(px(line_h))
                     .text_color(rgb(theme::INK));
-                if let Some((para_text, ranges)) = &selection {
+                if selectable {
                     let run_id = SharedString::from(format!("{id}-t-{j}-{k}"));
                     run.id(run_id.clone())
-                        .child(selectable_run(
+                        .child(selectable_text(
                             run_id,
-                            id.clone(),
+                            key.to_string(),
+                            base + ranges[j].start + off,
                             tok,
-                            para_text.clone(),
-                            ranges[j].start + off,
                             sel.clone(),
                         ))
                         .into_any()
@@ -816,15 +1009,24 @@ impl MainWindow {
                         row = row.child(div().font_family(theme::SOURCE_FONT).child(
                             selectable_text(
                                 format!("{id}-error-{j}"),
+                                key.to_string(),
+                                base + ranges[j].start,
                                 source.clone(),
                                 self.preview.sel.clone(),
                             ),
                         ));
                     } else {
                         row = row.child(self.render_source_failure(
-                            format!("{id}-error-{j}"),
-                            source.clone(),
-                            Some(error.clone()),
+                            FailureBlock {
+                                id: format!("{id}-error-{j}"),
+                                source: source.clone(),
+                                error: Some(error.clone()),
+                                binding: selectable.then(|| SourceBinding {
+                                    key: key.to_string(),
+                                    offset: base + ranges[j].start,
+                                    area: false,
+                                }),
+                            },
                             font,
                             cx,
                         ));
@@ -894,6 +1096,96 @@ const EQNO_GAP: f32 = 12.0;
 fn eqno_should_trail(math_w: f32, tag_w: f32, pane_w: f32) -> bool {
     // Centering leaves only half the remaining width on the number's side.
     pane_w > 1.0 && (pane_w - math_w) / 2. < tag_w + EQNO_GAP
+}
+
+/// Split a cell into rendered lines and remember where each line starts in
+/// the cell's whole text, so a selection can continue across its newlines.
+fn seg_lines_with_offsets(segs: &[InlineSeg]) -> Vec<(usize, Vec<InlineSeg>)> {
+    let mut base = 0;
+    segs_lines(segs)
+        .into_iter()
+        .map(|line| {
+            let start = base;
+            base += concat_inline_segs(&line).0.len() + 1;
+            (start, line)
+        })
+        .collect()
+}
+
+/// Read-only selection units in visual/document reading order.
+///
+/// The old implementation only listed paragraphs; table cells could only be
+/// selected in place. Cells now join the same ordered list, with tabs inside
+/// a row and newlines between rows for copied text. Display math stays
+/// outside the list: it is painted from outlines, not text.
+fn selection_blocks(
+    blocks: &[PreviewBlock],
+    raw_fallback: Option<&str>,
+    show_diagnostics: bool,
+) -> Vec<SelectBlock> {
+    let mut units = Vec::new();
+    for (i, block) in blocks.iter().enumerate() {
+        match block {
+            PreviewBlock::Paragraph(segs)
+            | PreviewBlock::Heading { segs, .. }
+            | PreviewBlock::Caption(segs) => {
+                units.push(SelectBlock::flow(
+                    format!("p-{i}"),
+                    concat_inline_segs(segs).0,
+                ));
+                if show_diagnostics {
+                    for (j, seg) in segs.iter().enumerate() {
+                        if let InlineSeg::Error { error, .. } = seg {
+                            units.push(SelectBlock::flow(
+                                format!("p-{i}-error-{j}-diag"),
+                                error.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
+            PreviewBlock::Fallback(text) => {
+                let text = raw_fallback.unwrap_or(text);
+                units.push(SelectBlock::flow(format!("f-{i}"), text.to_string()));
+            }
+            PreviewBlock::Error { source, error } => {
+                let text = raw_fallback.unwrap_or(source);
+                units.push(SelectBlock::flow(format!("f-{i}"), text.to_string()));
+                if show_diagnostics {
+                    units.push(SelectBlock::flow(format!("f-{i}-diag"), error.clone()));
+                }
+            }
+            PreviewBlock::Table(layout) => {
+                let mut previous_row: Option<usize> = None;
+                for cell in &layout.cells {
+                    let separator = match previous_row {
+                        None => "\n\n",
+                        Some(row) if row == cell.row => "\t",
+                        Some(_) => "\n",
+                    };
+                    units.push(SelectBlock {
+                        key: format!("c-{i}-{}-{}", cell.row, cell.col),
+                        text: concat_inline_segs(&cell.segs).0.into(),
+                        separator,
+                    });
+                    previous_row = Some(cell.row);
+                }
+                if show_diagnostics {
+                    for cell in &layout.cells {
+                        for (j, seg) in cell.segs.iter().enumerate() {
+                            if let InlineSeg::Error { source, error } = seg {
+                                let id = format!("table-error-{i}-{}-{}-{j}", cell.row, cell.col);
+                                units.push(SelectBlock::flow(id.clone(), source.clone()));
+                                units.push(SelectBlock::flow(format!("{id}-diag"), error.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            PreviewBlock::Display { .. } => {}
+        }
+    }
+    units
 }
 
 fn concat_inline_segs(segs: &[InlineSeg]) -> (String, Vec<std::ops::Range<usize>>) {
@@ -1013,8 +1305,159 @@ fn is_cjk(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{next_text_starts_with_space, wrap_units};
-    use crate::preview::InlineSeg;
+    use super::{
+        concat_inline_segs, next_text_starts_with_space, seg_lines_with_offsets, selection_blocks,
+        wrap_units,
+    };
+    use crate::preview::{InlineSeg, PlacedCell, PreviewBlock, PreviewLayout};
+
+    fn placed(row: usize, col: usize, text: &str) -> PlacedCell {
+        PlacedCell {
+            row,
+            col,
+            x: 0.,
+            y: 0.,
+            w: 10.,
+            h: 10.,
+            segs: vec![InlineSeg::Text(text.into())],
+            header: false,
+            centered: false,
+            wrap: false,
+            colspan: 1,
+            rowspan: 1,
+        }
+    }
+
+    #[test]
+    fn selection_blocks_include_table_cells_in_reading_order() {
+        let table = PreviewLayout {
+            width: 20.,
+            height: 20.,
+            pad_x: 8.,
+            cells: vec![
+                placed(0, 0, "A"),
+                placed(0, 1, "B"),
+                placed(1, 0, "C"),
+                placed(1, 1, "D"),
+            ],
+        };
+        let blocks = selection_blocks(
+            &[
+                PreviewBlock::Paragraph(vec![InlineSeg::Text("Intro".into())]),
+                PreviewBlock::Table(table),
+                PreviewBlock::Caption(vec![InlineSeg::Text("Cap".into())]),
+            ],
+            None,
+            false,
+        );
+        let keys: Vec<&str> = blocks.iter().map(|b| b.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["p-0", "c-1-0-0", "c-1-0-1", "c-1-1-0", "c-1-1-1", "p-2"]
+        );
+        let separators: Vec<&str> = blocks.iter().map(|b| b.separator).collect();
+        assert_eq!(separators, ["\n\n", "\n\n", "\t", "\n", "\t", "\n\n"]);
+        assert_eq!(blocks[1].text.as_ref(), "A");
+        assert_eq!(blocks[4].text.as_ref(), "D");
+    }
+
+    #[test]
+    fn single_fallback_can_use_the_raw_source_text() {
+        let blocks = selection_blocks(
+            &[PreviewBlock::Fallback("<table>broken</table>".into())],
+            Some("edited raw source"),
+            false,
+        );
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].key, "f-0");
+        assert_eq!(blocks[0].text.as_ref(), "edited raw source");
+    }
+
+    #[test]
+    fn diagnostics_join_the_selection_order_after_their_source() {
+        let failed_inline = PreviewBlock::Paragraph(vec![
+            InlineSeg::Text("before ".into()),
+            InlineSeg::Error {
+                source: r"$\frac{$".into(),
+                error: "ratex parse: unexpected end".into(),
+            },
+            InlineSeg::Text(" after".into()),
+        ]);
+        let failed_block = PreviewBlock::Error {
+            source: r"$$\frac{$$".into(),
+            error: "display parse: unexpected end".into(),
+        };
+        let blocks = selection_blocks(&[failed_inline, failed_block], None, true);
+        let keys: Vec<&str> = blocks.iter().map(|b| b.key.as_str()).collect();
+        assert_eq!(keys, ["p-0", "p-0-error-1-diag", "f-1", "f-1-diag",]);
+        assert_eq!(blocks[0].text.as_ref(), r"before $\frac{$ after");
+        assert_eq!(blocks[1].text.as_ref(), "ratex parse: unexpected end");
+        assert_eq!(blocks[3].text.as_ref(), "display parse: unexpected end");
+
+        let without_diagnostics = selection_blocks(
+            &[
+                PreviewBlock::Paragraph(vec![InlineSeg::Error {
+                    source: r"$\frac{$".into(),
+                    error: "ratex parse: unexpected end".into(),
+                }]),
+                PreviewBlock::Error {
+                    source: r"$$\frac{$$".into(),
+                    error: "display parse: unexpected end".into(),
+                },
+            ],
+            None,
+            false,
+        );
+        assert_eq!(
+            without_diagnostics
+                .iter()
+                .map(|b| b.key.as_str())
+                .collect::<Vec<_>>(),
+            ["p-0", "f-1"]
+        );
+
+        let table = PreviewLayout {
+            width: 20.,
+            height: 20.,
+            pad_x: 8.,
+            cells: vec![PlacedCell {
+                segs: vec![InlineSeg::Error {
+                    source: r"$\frac{$".into(),
+                    error: "table cell parse error".into(),
+                }],
+                ..placed(0, 0, "")
+            }],
+        };
+        let with_table = selection_blocks(&[PreviewBlock::Table(table)], None, true);
+        assert_eq!(
+            with_table
+                .iter()
+                .map(|b| b.key.as_str())
+                .collect::<Vec<_>>(),
+            ["c-0-0-0", "table-error-0-0-0-0", "table-error-0-0-0-0-diag",]
+        );
+        assert_eq!(with_table[2].text.as_ref(), "table cell parse error");
+    }
+
+    #[test]
+    fn cell_line_offsets_match_the_cell_text() {
+        let segs = vec![InlineSeg::Text("PASCAL\nmulti-line".into())];
+        let full = concat_inline_segs(&segs).0;
+        let lines = seg_lines_with_offsets(&segs);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].0, 0);
+        assert_eq!(lines[1].0, "PASCAL".len() + 1);
+        let mut joined = String::new();
+        for (i, (base, line)) in lines.iter().enumerate() {
+            let text = concat_inline_segs(line).0;
+            assert_eq!(&full[*base..*base + text.len()], text);
+            if i > 0 {
+                joined.push('\n');
+            }
+            joined.push_str(&text);
+        }
+        assert_eq!(joined, full);
+    }
 
     #[test]
     fn wrap_units_breaks_on_spaces() {

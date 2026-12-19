@@ -270,7 +270,7 @@ impl MainWindow {
                                 let sel = self.preview.sel.clone();
                                 let view = cx.entity_id();
                                 move |event, _, cx| {
-                                    if event.button != MouseButton::Left {
+                                    if event.button != MouseButton::Left || event.modifiers.shift {
                                         return;
                                     }
                                     let mut state = sel.borrow_mut();

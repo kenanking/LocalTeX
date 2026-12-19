@@ -487,6 +487,12 @@ detail.preview_unavailable:
 detail.copy_source:
   en: Copy source
   zh-CN: 复制源码
+detail.error_details:
+  en: Error details
+  zh-CN: 错误详情
+detail.copy_error:
+  en: Copy error details
+  zh-CN: 复制错误信息
 detail.revert_ocr:
   en: Revert OCR
   zh-CN: 恢复识别结果
