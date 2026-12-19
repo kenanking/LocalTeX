@@ -9,12 +9,12 @@ $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:LOCALTEX_MODELS_REPO) { $env:LOCALTEX_MODELS_REPO } else { "kenanking/LocalTeX" }
 $Tag = if ($env:LOCALTEX_MODELS_TAG) { $env:LOCALTEX_MODELS_TAG } else { "v0.0.0" }
-$OpenDocDir = "opendoc_dynamic_int8_20260903_d8c4e76"
+$OpenDocDir = "opendoc_v4layout_qdq_int8_20261219_984de5a"
 $HandwritingDir = "handwriting_e10_20260903_cf27b99"
 $OpenDocTar = "$OpenDocDir.tar.gz"
 $HandwritingTar = "$HandwritingDir.tar.gz"
 $Sums = "SHA256SUMS"
-$OpenDocLayoutSha256 = "21eb60d0ac5b1f410724d5b0506be767ed22a053d0cf795f4b77548e1a325230"
+$OpenDocLayoutSha256 = "ca81210283fee631839e88b0d5d4bda2dccfb178b86c70c293896df6b58e4d8e"
 
 function Get-DefaultModelsDir {
     if ($env:LOCALAPPDATA) {
