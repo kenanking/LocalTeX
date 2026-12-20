@@ -12,10 +12,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Result;
-use ort::session::Session;
 
 use super::imgops::{self, RgbImg};
-use super::layout::{self, IMAGE_LABELS, LayoutContract, Region};
+use super::layout::{self, IMAGE_LABELS, LayoutPipeline, Region};
 use super::text::{self, IGNORE_LABELS};
 use super::unirec::{DecodeEnd, DecodeMode, MAX_LEN, RETRY_LEN, RecognizeOut, Tokenizer, UniRec};
 use super::{PackReport, SessionKind, build_session, inspect_onnx_pack};
@@ -36,8 +35,7 @@ pub struct OcrResult {
 }
 
 pub struct Pipeline {
-    layout: Session,
-    layout_contract: LayoutContract,
+    layout: LayoutPipeline,
     unirec: UniRec,
     pack_metadata: PackReport,
 }
@@ -45,7 +43,6 @@ pub struct Pipeline {
 impl Pipeline {
     pub fn load(dir: &Path, intra: usize) -> Result<Self> {
         let layout = build_session(&dir.join(LAYOUT_ONNX), intra, SessionKind::Layout)?;
-        let layout_contract = layout::validate(&layout)?;
         let encoder = build_session(&dir.join(ENCODER_ONNX), intra, SessionKind::UniRecEncoder)?;
         let decoder = build_session(&dir.join(DECODER_ONNX), intra, SessionKind::UniRecDecoder)?;
         let pack_metadata = inspect_onnx_pack(&[
@@ -53,15 +50,15 @@ impl Pipeline {
             (&encoder, "unirec_encoder"),
             (&decoder, "unirec_decoder"),
         ]);
+        let layout = LayoutPipeline::new(layout)?;
         let tokenizer = Tokenizer::load(&dir.join(TOKENIZER_JSON))?;
         let unirec = UniRec::new(encoder, decoder, tokenizer)?;
         eprintln!(
-            "{APP_SLUG}: layout {} · decoder GQA",
-            layout_contract.label()
+            "{APP_SLUG}: loaded {} + UniRec-0.1B · decoder GQA",
+            layout.label()
         );
         Ok(Self {
             layout,
-            layout_contract,
             unirec,
             pack_metadata,
         })
@@ -162,7 +159,7 @@ impl Pipeline {
         }
         imgops::invert_if_dark(image);
 
-        let layout_out = layout::detect(&mut self.layout, image, 0.5, self.layout_contract)?;
+        let layout_out = self.layout.detect(image, 0.5)?;
         let regions = layout_out.regions;
         let n_layout = regions.len();
         let try_empty = n_layout == 1

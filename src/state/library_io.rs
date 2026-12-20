@@ -12,37 +12,36 @@ use super::AppState;
 
 impl AppState {
     pub(super) fn resume_pending_work(&mut self, cx: &mut Context<Self>) {
-        let pending: Vec<_> = self
-            .library
-            .iter_all()
-            .filter_map(|doc| {
-                doc.source_pending
-                    .then(|| {
-                        doc.raw_text
-                            .clone()
-                            .map(|text| (doc.id, doc.revision, text))
-                    })
-                    .flatten()
-            })
-            .collect();
-        for (id, revision, text) in pending {
-            let prefs = self.prefs.clone();
-            cx.spawn(async move |this, cx| {
-                let result = cx
-                    .background_spawn(async move { crate::source::parse_source(&text, &prefs) })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.apply_parsed_source(id, revision, result, cx);
-                });
-            })
-            .detach();
-        }
         for doc in self.library.iter_all() {
+            if doc.source_pending
+                && let Some(text) = &doc.raw_text
+            {
+                self.resume_source_parse(doc.id, doc.revision, text.clone(), cx);
+            }
             if doc.is_persisted() && matches!(doc.status, DocStatus::Recognizing) {
                 self.ocr.enqueue(doc.id);
             }
         }
         self.pump_ocr(cx);
+    }
+
+    pub(super) fn resume_source_parse(
+        &self,
+        id: Uuid,
+        revision: u64,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let prefs = self.prefs.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { crate::source::parse_source(&text, &prefs) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.apply_parsed_source(id, revision, result, cx);
+            });
+        })
+        .detach();
     }
 
     pub fn stored_image_dimensions(
@@ -422,13 +421,23 @@ impl AppState {
         .detach();
     }
 
+    fn inserting_doc(&mut self, id: Uuid, revision: u64) -> Option<&mut crate::doc::Document> {
+        self.library
+            .get_mut(id)
+            .or_else(|| {
+                self.pending_delete
+                    .as_mut()
+                    .map(|pending| &mut pending.doc)
+                    .filter(|doc| doc.id == id)
+            })
+            .filter(|doc| doc.insert_pending_revision() == Some(revision))
+    }
+
     fn handle_store_event(&mut self, event: WriteEvent, cx: &mut Context<Self>) {
         match (event.kind, event.result) {
             (WriteKind::Insert { id, revision }, Ok(WriteResult::Inserted(thumb))) => {
                 let mut changed_during_insert = false;
-                if let Some(doc) = self.library.get_mut(id)
-                    && doc.insert_pending_revision() == Some(revision)
-                {
+                if let Some(doc) = self.inserting_doc(id, revision) {
                     changed_during_insert = doc.revision != revision;
                     doc.persist = PersistState::Stored;
                     doc.thumb_jpeg = thumb;
@@ -448,9 +457,7 @@ impl AppState {
                 self.schedule_filter(cx);
             }
             (WriteKind::Insert { id, revision }, Err(err)) => {
-                if let Some(doc) = self.library.get_mut(id)
-                    && doc.insert_pending_revision() == Some(revision)
-                {
+                if let Some(doc) = self.inserting_doc(id, revision) {
                     doc.persist = PersistState::New;
                 }
                 eprintln!("{APP_SLUG}: persist snip: {err:#}");
@@ -465,6 +472,11 @@ impl AppState {
             }
             (WriteKind::UpdateBlocks { id }, Err(err)) => {
                 eprintln!("{APP_SLUG}: persist edits {id}: {err:#}");
+                self.flash_error(t("err.save_edits"), cx);
+                self.schedule_persist_retry(id, cx);
+            }
+            (WriteKind::SetFeedback { id }, Err(err)) => {
+                eprintln!("{APP_SLUG}: persist feedback {id}: {err:#}");
                 self.flash_error(t("err.save_edits"), cx);
                 self.schedule_persist_retry(id, cx);
             }

@@ -7,7 +7,7 @@ use image::RgbaImage;
 use uuid::Uuid;
 
 use crate::cache::{PIXEL_BUDGET, PIXEL_MAX_ENTRIES, pixel_bytes};
-use crate::doc::{Document, ImageSlot};
+use crate::doc::{Document, Feedback, ImageSlot};
 use crate::store::{CivilDate, DateRange, SnipListItem};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,7 @@ pub const DATE_PRESETS: [(&str, &str, DatePreset); 4] = [
 pub struct Library {
     docs: HashMap<Uuid, Document>,
     order: Vec<Uuid>,
+    marked: [usize; 2],
     visible_ids: Arc<[Uuid]>,
     selected: Option<Uuid>,
     date_preset: DatePreset,
@@ -50,6 +51,7 @@ impl Library {
         Self {
             docs: HashMap::new(),
             order: Vec::new(),
+            marked: [0; 2],
             visible_ids: Arc::from([]),
             selected: None,
             date_preset: DatePreset::All,
@@ -62,7 +64,7 @@ impl Library {
         for item in items {
             let doc = Document::from_list_item(item);
             lib.order.push(doc.id);
-            lib.docs.insert(doc.id, doc);
+            lib.add_doc(doc);
         }
         lib.selected = lib.order.first().copied();
         lib.visible_ids = Arc::from(lib.order.clone());
@@ -109,9 +111,33 @@ impl Library {
         self.docs.is_empty()
     }
 
+    fn add_doc(&mut self, doc: Document) {
+        if let Some(mark) = doc.feedback {
+            self.marked[mark as usize] += 1;
+        }
+        self.docs.insert(doc.id, doc);
+    }
+
+    pub fn set_feedback(&mut self, id: Uuid, feedback: Option<Feedback>) {
+        let doc = self.docs.get_mut(&id).unwrap();
+        if let Some(old) = doc.feedback {
+            self.marked[old as usize] -= 1;
+        }
+        if let Some(new) = feedback {
+            self.marked[new as usize] += 1;
+        }
+        doc.feedback = feedback;
+    }
+
+    pub fn feedback_counts(&self) -> (usize, usize, usize) {
+        let wrong = self.marked[Feedback::Bad as usize];
+        let correct = self.marked[Feedback::Good as usize];
+        (wrong, correct, self.len() - wrong - correct)
+    }
+
     pub fn insert_newest(&mut self, doc: Document) {
         let id = doc.id;
-        self.docs.insert(id, doc);
+        self.add_doc(doc);
         self.order.insert(0, id);
         self.selected = Some(id);
         if !self.visible_ids.contains(&id) {
@@ -123,9 +149,14 @@ impl Library {
         self.touch_lru(id);
     }
 
-    pub fn remove(&mut self, id: Uuid) {
-        self.docs.remove(&id);
-        self.order.retain(|x| *x != id);
+    /// Remove a snip while keeping enough state to restore it from an Undo toast.
+    pub fn remove_snapshot(&mut self, id: Uuid) -> Option<(Document, usize)> {
+        let index = self.order.iter().position(|x| *x == id)?;
+        let doc = self.docs.remove(&id)?;
+        if let Some(mark) = doc.feedback {
+            self.marked[mark as usize] -= 1;
+        }
+        self.order.remove(index);
         self.visible_ids = Arc::from(
             self.visible_ids
                 .iter()
@@ -134,11 +165,26 @@ impl Library {
                 .collect::<Vec<_>>(),
         );
         self.loaded_lru.retain(|x| *x != id);
-        self.selected = self
-            .visible_ids
-            .first()
+        self.selected = self.visible_ids.first().copied();
+        // New arrivals are prepended while Undo is available.
+        Some((doc, self.order.len() - index))
+    }
+
+    pub fn restore_snapshot(&mut self, doc: Document, older: usize) {
+        let id = doc.id;
+        let index = self.order.len().saturating_sub(older);
+        self.order.insert(index, id);
+        self.add_doc(doc);
+        let mut visible: std::collections::HashSet<_> = self.visible_ids.iter().copied().collect();
+        visible.insert(id);
+        self.visible_ids = self
+            .order
+            .iter()
             .copied()
-            .or_else(|| self.order.first().copied());
+            .filter(|v| visible.contains(v))
+            .collect();
+        self.selected = Some(id);
+        self.touch_lru(id);
     }
 
     pub fn iter_all(&self) -> impl Iterator<Item = &Document> {
@@ -221,7 +267,9 @@ impl Library {
 
     /// Replace the filtered id list. If the current selection is not visible,
     /// select the first visible id. Returns true when selection changed.
-    pub fn set_visible(&mut self, ids: Vec<Uuid>) -> bool {
+    pub fn set_visible(&mut self, mut ids: Vec<Uuid>) -> bool {
+        // A pending deletion still exists in SQLite until its Undo toast closes.
+        ids.retain(|id| self.docs.contains_key(id));
         self.visible_ids = Arc::from(ids);
         let next = if self.selected.is_some_and(|s| self.visible_ids.contains(&s)) {
             self.selected
@@ -243,6 +291,7 @@ impl Library {
 
     pub fn clear(&mut self) {
         self.docs.clear();
+        self.marked = [0; 2];
         self.order.clear();
         self.visible_ids = Arc::from([]);
         self.selected = None;
@@ -281,7 +330,7 @@ mod tests {
         lib.insert_newest(a);
         lib.insert_newest(b);
         assert_eq!(lib.order[0], id_b);
-        lib.remove(id_b);
+        lib.remove_snapshot(id_b).unwrap();
         assert_eq!(lib.get(id_a).map(|d| d.id), Some(id_a));
         assert_eq!(lib.order, vec![id_a]);
         assert!(lib.pixels(id_a).is_some());
@@ -369,6 +418,54 @@ mod tests {
         assert_eq!(lib.selected(), None);
         assert!(lib.visible_ids.is_empty());
         assert_eq!(lib.date_preset(), DatePreset::Last7Days);
+    }
+
+    #[test]
+    fn restore_snapshot_returns_doc_to_its_original_position() {
+        let mut lib = Library::new();
+        let a = Document::pending(Arc::new(RgbaImage::new(4, 4)));
+        let b = Document::pending(Arc::new(RgbaImage::new(4, 4)));
+        let c = Document::pending(Arc::new(RgbaImage::new(4, 4)));
+        let id_a = a.id;
+        let id_b = b.id;
+        let id_c = c.id;
+        lib.insert_newest(a);
+        lib.insert_newest(b);
+        lib.insert_newest(c);
+        let (removed, index) = lib.remove_snapshot(id_b).unwrap();
+        assert_eq!(index, 1);
+        assert!(lib.get(id_b).is_none());
+        assert_eq!(lib.visible_ids(), &[id_c, id_a]);
+        lib.set_visible(vec![id_c, id_b, id_a]);
+        assert_eq!(lib.visible_ids(), &[id_c, id_a]);
+        let new = Document::pending(Arc::new(RgbaImage::new(4, 4)));
+        let new_id = new.id;
+        lib.insert_newest(new);
+        lib.restore_snapshot(removed, index);
+        assert_eq!(lib.visible_ids(), &[new_id, id_c, id_b, id_a]);
+        assert_eq!(lib.selected(), Some(id_b));
+        assert!(lib.get(id_b).is_some());
+    }
+
+    #[test]
+    fn feedback_counts_follow_rating_changes_delete_undo_and_wipe() {
+        let mut lib = Library::new();
+        let doc = Document::pending(Arc::new(RgbaImage::new(4, 4)));
+        let id = doc.id;
+        lib.insert_newest(doc);
+        assert_eq!(lib.feedback_counts(), (0, 0, 1));
+        lib.set_feedback(id, Some(Feedback::Good));
+        assert_eq!(lib.feedback_counts(), (0, 1, 0));
+        lib.set_feedback(id, None);
+        assert_eq!(lib.feedback_counts(), (0, 0, 1));
+        lib.set_feedback(id, Some(Feedback::Good));
+        lib.set_feedback(id, Some(Feedback::Bad));
+        let (doc, older) = lib.remove_snapshot(id).unwrap();
+        assert_eq!(lib.feedback_counts(), (0, 0, 0));
+        lib.restore_snapshot(doc, older);
+        assert_eq!(lib.feedback_counts(), (1, 0, 0));
+        lib.clear();
+        assert_eq!(lib.feedback_counts(), (0, 0, 0));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use chrono::{Local, NaiveDate, TimeZone};
 use rusqlite::{Connection, params};
 use uuid::Uuid;
 
-use crate::doc::{Block, Document, OcrMeta, decode_blocks_json, encode_blocks_json};
+use crate::doc::{Block, Document, Feedback, OcrMeta, decode_blocks_json, encode_blocks_json};
 use crate::identity::APP_SLUG;
 use crate::imgutil;
 
@@ -27,6 +27,7 @@ pub struct SnipListItem {
     pub first_line: String,
     pub ocr: Option<OcrMeta>,
     pub status: crate::doc::DocStatus,
+    pub feedback: Option<Feedback>,
 }
 
 pub struct Store {
@@ -78,7 +79,7 @@ impl Store {
             "SELECT id, created_at, first_line, ocr_s, confidence,
                 CASE WHEN processing_status = 'ready' AND first_line = '(empty)'
                           AND raw_text IS NULL AND blocks_json = '[]' AND ocr_blocks_json = '[]'
-                     THEN 'empty' ELSE processing_status END, processing_error
+                     THEN 'empty' ELSE processing_status END, processing_error, feedback
              FROM snips ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -90,11 +91,12 @@ impl Store {
                 row.get::<_, Option<f64>>(4)?,
                 row.get::<_, String>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (id_s, ms, first_line, ocr_s, confidence, status, error) = row?;
+            let (id_s, ms, first_line, ocr_s, confidence, status, error, feedback) = row?;
             let id = match Uuid::parse_str(&id_s) {
                 Ok(id) => id,
                 Err(err) => {
@@ -111,6 +113,7 @@ impl Store {
                 created_at: system_time_from_ms(ms),
                 first_line,
                 ocr,
+                feedback: feedback.as_deref().and_then(Feedback::parse),
                 status: match status.as_str() {
                     "ready" => crate::doc::DocStatus::Ready,
                     "empty" => crate::doc::DocStatus::Empty,
@@ -208,8 +211,8 @@ impl Store {
         let first_line = doc.first_line();
         let conn = self.conn.lock().map_err(|_| anyhow!("store lock"))?;
         let sql = conn.execute(
-            "INSERT INTO snips (id, created_at, first_line, blocks_json, search_text, thumb_jpeg, ocr_s, confidence, ocr_blocks_json, raw_text, processing_status, processing_error)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO snips (id, created_at, first_line, blocks_json, search_text, thumb_jpeg, ocr_s, confidence, ocr_blocks_json, raw_text, processing_status, processing_error, feedback)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 doc.id.to_string(),
                 unix_ms(doc.created_at),
@@ -223,6 +226,7 @@ impl Store {
                 doc.raw_text,
                 status,
                 error,
+                doc.feedback.map(Feedback::as_str),
             ],
         );
         if let Err(err) = sql {
@@ -239,7 +243,7 @@ impl Store {
         let search_text = search_text(doc.raw_text.as_deref(), &doc.blocks);
         let conn = self.conn.lock().map_err(|_| anyhow!("store lock"))?;
         let updated = conn.execute(
-            "UPDATE snips SET first_line = ?1, blocks_json = ?2, search_text = ?3, ocr_s = ?4, confidence = ?5, ocr_blocks_json = ?6, raw_text = ?8, processing_status = ?9, processing_error = ?10 WHERE id = ?7",
+            "UPDATE snips SET first_line = ?1, blocks_json = ?2, search_text = ?3, ocr_s = ?4, confidence = ?5, ocr_blocks_json = ?6, raw_text = ?8, processing_status = ?9, processing_error = ?10, feedback = ?11 WHERE id = ?7",
             params![
                 doc.first_line(),
                 blocks_json,
@@ -251,6 +255,7 @@ impl Store {
                 doc.raw_text,
                 status,
                 error,
+                doc.feedback.map(Feedback::as_str),
             ],
         )?;
         anyhow::ensure!(updated == 1, "snip {} is missing during OCR update", doc.id);
@@ -276,6 +281,16 @@ impl Store {
             "snip {} is missing during content update",
             doc.id
         );
+        Ok(())
+    }
+
+    pub fn set_feedback(&self, id: Uuid, feedback: Option<Feedback>) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("store lock"))?;
+        let updated = conn.execute(
+            "UPDATE snips SET feedback = ?1 WHERE id = ?2",
+            params![feedback.map(Feedback::as_str), id.to_string()],
+        )?;
+        anyhow::ensure!(updated == 1, "snip {id} is missing during feedback update");
         Ok(())
     }
 
@@ -514,6 +529,7 @@ mod tests {
             source_error: None,
             source_pending: false,
             source_updated_at: None,
+            feedback: None,
         }
     }
 
@@ -628,6 +644,25 @@ mod tests {
         assert_eq!(blocks[0].text, r"\frac{1}{2}");
         let png = store.load_png(id).unwrap();
         assert_eq!(png.dimensions(), (8, 8));
+    }
+
+    #[test]
+    fn feedback_round_trips_and_clears() {
+        let (store, root) = tmp_store();
+        let doc = sample_doc("rate me", SystemTime::now());
+        let id = doc.id;
+        store.insert_ready(&doc).unwrap();
+        assert_eq!(store.list().unwrap()[0].feedback, None);
+        store.set_feedback(id, Some(Feedback::Bad)).unwrap();
+        drop(store);
+        let store = Store::open(root.clone()).unwrap();
+        assert_eq!(store.list().unwrap()[0].feedback, Some(Feedback::Bad));
+        store.set_feedback(id, Some(Feedback::Good)).unwrap();
+        assert_eq!(store.list().unwrap()[0].feedback, Some(Feedback::Good));
+        store.set_feedback(id, None).unwrap();
+        assert_eq!(store.list().unwrap()[0].feedback, None);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

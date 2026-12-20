@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, params};
 
-pub(super) const SCHEMA_VERSION: i32 = 3;
+pub(super) const SCHEMA_VERSION: i32 = 4;
 
 pub(super) fn migrate(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
@@ -18,11 +18,16 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
             .copied()
             .filter(|column| !names.iter().any(|name| name == column))
             .collect();
-        if !missing.is_empty() {
+        if version == 3 && missing == ["feedback"] {
+            tx.execute_batch("ALTER TABLE snips ADD COLUMN feedback TEXT")?;
+        } else if !missing.is_empty() {
             return Err(anyhow!(
                 "snips schema is missing required columns: {}",
                 missing.join(", ")
             ));
+        }
+        if version < SCHEMA_VERSION {
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
     } else {
         tx.execute_batch(SNIPS_TABLE)?;
@@ -33,7 +38,7 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-const SNIPS_COLUMNS: [&str; 12] = [
+const SNIPS_COLUMNS: [&str; 13] = [
     "id",
     "created_at",
     "first_line",
@@ -46,6 +51,7 @@ const SNIPS_COLUMNS: [&str; 12] = [
     "raw_text",
     "processing_status",
     "processing_error",
+    "feedback",
 ];
 
 const SNIPS_TABLE: &str = "
@@ -61,7 +67,8 @@ const SNIPS_TABLE: &str = "
           ocr_blocks_json TEXT NOT NULL,
           raw_text TEXT,
           processing_status TEXT NOT NULL DEFAULT 'ready',
-          processing_error TEXT
+          processing_error TEXT,
+          feedback TEXT
         );
         ";
 
@@ -188,6 +195,7 @@ mod tests {
             source_error: None,
             source_pending: false,
             source_updated_at: None,
+            feedback: None,
         }
     }
 
@@ -286,6 +294,43 @@ mod tests {
                 .unwrap(),
             vec![id]
         );
+    }
+
+    #[test]
+    fn version_three_migrates_feedback_in_place() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE snips (
+               id TEXT PRIMARY KEY NOT NULL, created_at INTEGER NOT NULL,
+               first_line TEXT NOT NULL, blocks_json TEXT NOT NULL,
+               search_text TEXT NOT NULL, thumb_jpeg BLOB NOT NULL,
+               ocr_s REAL, confidence REAL, ocr_blocks_json TEXT NOT NULL,
+               raw_text TEXT, processing_status TEXT NOT NULL DEFAULT 'ready',
+               processing_error TEXT
+             );
+             PRAGMA user_version = 3;
+             INSERT INTO snips VALUES ('00000000-0000-0000-0000-000000000001', 1,
+               'kept', '[]', 'kept', X'', NULL, NULL, '[]', NULL, 'ready', NULL);",
+        )
+        .unwrap();
+        super::migrate(&conn).unwrap();
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert!(
+            super::snips_column_names(&conn)
+                .unwrap()
+                .iter()
+                .any(|name| name == "feedback")
+        );
+        let (first_line, feedback): (String, Option<String>) = conn
+            .query_row("SELECT first_line, feedback FROM snips", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(first_line, "kept");
+        assert_eq!(feedback, None);
     }
 
     #[test]

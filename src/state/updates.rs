@@ -23,6 +23,11 @@ impl AppState {
                         this.updater = updater;
                         this.refresh_update_tray();
                         this.show_update_result(cx);
+                        if let Some(target) = this.updater.reminder(&this.prefs) {
+                            let label = crate::i18n::t(target.package.action_label());
+                            let version = target.version.clone();
+                            this.show_action_toast_update_ready(&version, &label, cx);
+                        }
                         cx.notify();
                     }
                     Err(err) => eprintln!("localtex: restore update: {err:#}"),
@@ -35,6 +40,10 @@ impl AppState {
                     .update(cx, |this, cx| {
                         if this.prefs.update_mode != UpdateMode::Manual {
                             this.check_for_updates(true, cx);
+                            // The initial model check waits for local pack verification.
+                            if delay == CHECK_INTERVAL {
+                                this.check_models(true, cx);
+                            }
                         }
                     })
                     .is_err()
@@ -53,7 +62,7 @@ impl AppState {
         }
     }
 
-    fn open_update_details(&self, cx: &mut Context<Self>) {
+    pub(crate) fn open_update_details(&self, cx: &mut Context<Self>) {
         if let Some(handle) = self.main_window.handle() {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |view, window, cx| view.open_about(window, cx));
@@ -73,6 +82,9 @@ impl AppState {
         if let Some(target) = &self.updater.target {
             let version = target.version.clone();
             self.update_prefs(cx, |prefs| prefs.dismissed_update = Some(version));
+            if self.toast_center.action() == Some(super::ToastAction::InstallUpdate) {
+                self.dismiss_toast(cx);
+            }
         }
     }
 
@@ -108,6 +120,7 @@ impl AppState {
             self.download_update(true, cx);
         } else if mode != UpdateMode::Manual {
             self.check_for_updates(true, cx);
+            self.check_models(true, cx);
         }
     }
 
@@ -188,6 +201,9 @@ impl AppState {
             if !automatic && self.updater.transfer.phase == Phase::Downloading {
                 self.updater.transfer.pause();
                 self.update_prefs(cx, |prefs| prefs.paused_update = Some(target.version));
+                if let Some(token) = self.update_toast_token.take() {
+                    self.cancel_progress_toast(token, cx);
+                }
             }
             return;
         }
@@ -197,6 +213,11 @@ impl AppState {
             self.update_prefs(cx, |prefs| prefs.paused_update = None);
         }
         self.updater.auto_downloading = automatic;
+        if !automatic {
+            let text =
+                rust_i18n::t!("toast.update_downloading", version = &target.version).into_owned();
+            self.update_toast_token = Some(self.show_progress_toast(text, cx));
+        }
         let (progress, events) = self.updater.transfer.start();
         let worker = DedicatedExecutor::new(&cx.background_executor().scheduler_executor());
         cx.notify();
@@ -213,18 +234,66 @@ impl AppState {
                     return;
                 }
             }
+            enum Outcome {
+                Ready,
+                Paused,
+                Failed,
+            }
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                let updater = &mut this.updater;
-                updater.auto_downloading = false;
-                match result {
-                    Ok(true) => {
-                        updater.status = Status::Ready;
-                        updater.transfer = Transfer::default();
-                        this.refresh_update_tray();
+                let outcome = {
+                    let updater = &mut this.updater;
+                    updater.auto_downloading = false;
+                    match result {
+                        Ok(true) => {
+                            updater.status = Status::Ready;
+                            updater.transfer = Transfer::default();
+                            Outcome::Ready
+                        }
+                        Ok(false) => {
+                            updater.transfer.phase = Phase::Paused;
+                            Outcome::Paused
+                        }
+                        Err(err) => {
+                            updater.transfer.phase = Phase::Failed(Problem::from_error(&err));
+                            Outcome::Failed
+                        }
                     }
-                    Ok(false) => updater.transfer.phase = Phase::Paused,
-                    Err(err) => updater.transfer.phase = Phase::Failed(Problem::from_error(&err)),
+                };
+                match outcome {
+                    Outcome::Ready => {
+                        this.refresh_update_tray();
+                        if let Some(target) = this.updater.target.clone() {
+                            let action_label = crate::i18n::t(target.package.action_label());
+                            if let Some(token) = this.update_toast_token.take() {
+                                let action = super::ToastActionSpec {
+                                    label: action_label,
+                                    action: super::ToastAction::InstallUpdate,
+                                };
+                                let text =
+                                    rust_i18n::t!("toast.update_ready", version = &target.version)
+                                        .into_owned();
+                                this.complete_progress_toast(
+                                    token,
+                                    text,
+                                    Some(action),
+                                    Duration::from_secs(8),
+                                    cx,
+                                );
+                            } else {
+                                this.show_action_toast_update_ready(
+                                    &target.version,
+                                    &action_label,
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                    Outcome::Paused | Outcome::Failed => {
+                        if let Some(token) = this.update_toast_token.take() {
+                            this.cancel_progress_toast(token, cx);
+                        }
+                    }
                 }
                 cx.notify();
             });

@@ -12,7 +12,7 @@ use super::icon_motion::IconButton;
 use super::main_window::{MainWindow, View};
 use super::theme;
 use super::tooltip::{Group, Tip};
-use super::widgets::{IconKind, action_btn, ghost_btn, icon_btn, status_dot};
+use super::widgets::{IconKind, icon_btn, status_dot};
 use crate::doc::DocStatus;
 use crate::download::Phase;
 use crate::i18n::t;
@@ -20,7 +20,6 @@ use crate::keymap::{self, ShortcutId};
 use crate::ocr::EngineStatus;
 use crate::ocr::packs::Pack;
 use crate::state::AppState;
-use crate::update::{Package, Status};
 
 pub(crate) const CAPTION_H: f32 = 32.0;
 pub(crate) const TOOLBAR_H: f32 = 44.0;
@@ -35,17 +34,13 @@ struct ToolbarState {
     state: Entity<AppState>,
 }
 
-fn footer_height(reminder: bool) -> f32 {
-    if reminder { 44.0 } else { FOOTER_H }
-}
-
-pub(crate) fn workspace_height(viewport_h: f32, reminder: bool) -> f32 {
+pub(crate) fn workspace_height(viewport_h: f32) -> f32 {
     let caption_h = if cfg!(target_os = "linux") {
         CAPTION_H
     } else {
         0.0
     };
-    (viewport_h - caption_h - TOOLBAR_H - footer_height(reminder)).max(0.0)
+    (viewport_h - caption_h - TOOLBAR_H - FOOTER_H).max(0.0)
 }
 
 impl MainWindow {
@@ -345,6 +340,7 @@ impl MainWindow {
             .child(div().flex_1())
             .child(
                 div()
+                    .relative()
                     .w(px(64.))
                     .h(px(32.))
                     .flex()
@@ -375,7 +371,18 @@ impl MainWindow {
                                 entity.update(cx, |this, cx| this.toggle_settings(window, cx));
                             }
                         },
-                    )),
+                    ))
+                    .when(state.read(cx).models.needs_review(), |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .size(px(8.))
+                                .rounded_full()
+                                .bg(rgb(theme::ACCENT)),
+                        )
+                    }),
             )
     }
 
@@ -383,7 +390,6 @@ impl MainWindow {
         &self,
         status_kind: theme::StatusKind,
         status_label: String,
-        reminder: Option<(String, Package)>,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -417,50 +423,6 @@ impl MainWindow {
                 && (p != current
                     || (matches!(self.view, View::Library) && state.models.available(p)))
         });
-        let about = matches!(self.view, View::Settings) && self.settings.read(cx).showing_about();
-        let updater = &state.updater;
-        let update_status = match updater.status {
-            Status::Ready
-                if about && let Some(block) = state.update_blocker(self.board.has_ink()) =>
-            {
-                let key = if block == "update.wait_models" {
-                    "update.footer_wait"
-                } else {
-                    "update.footer_saved"
-                };
-                Some((StatusKind::Busy, t(key)))
-            }
-            Status::Ready => Some((StatusKind::Ready, t("update.footer_ready"))),
-            Status::InstallFailed => Some((StatusKind::Error, t("transfer.install_failed"))),
-            Status::CheckFailed(_) if about => Some((StatusKind::Error, t("update.failed"))),
-            Status::Checking if about => Some((StatusKind::Busy, t("update.checking"))),
-            Status::Installing if about => Some((StatusKind::Busy, t("transfer.verifying"))),
-            Status::Available if updater.transfer.phase == Phase::Idle => {
-                Some((StatusKind::Ready, t("update.footer_available")))
-            }
-            Status::Available if updater.transfer.phase != Phase::Idle => {
-                let phase = updater.transfer.phase;
-                let mut label = format!(
-                    "{} · {}",
-                    t("update.footer"),
-                    super::transfers::phase_label(phase)
-                );
-                if updater.transfer.received > 0 {
-                    label.push(' ');
-                    label.push_str(&super::transfers::percent(
-                        updater.transfer.received,
-                        updater.target.as_ref().unwrap().size,
-                    ));
-                }
-                Some((transfer_status(phase), label))
-            }
-            _ => None,
-        };
-        let (status_kind, status_label) = if about && state.error_message().is_none() {
-            update_status.clone().unwrap_or((status_kind, status_label))
-        } else {
-            (status_kind, status_label)
-        };
         let mut change = None;
         if matches!(self.view, View::Library)
             && self
@@ -479,31 +441,27 @@ impl MainWindow {
                 change = Some(text);
             }
         }
-        let open_update = cx.entity();
         let main = cx.entity();
-        let compact = reminder.is_some() && window.viewport_size().width < px(620.);
         div()
             .flex()
             .items_center()
-            .h(px(footer_height(reminder.is_some())))
+            .h(px(FOOTER_H))
             .flex_shrink_0()
             .px_4()
             .gap_2()
             .bg(rgb(theme::BG))
             .border_t_1()
             .border_color(rgb(theme::BORDER))
-            .when(compact, |d| d.child(status_dot(StatusKind::Ready)))
-            .when(!compact, |d| {
-                d.child(status_dot(status_kind)).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_ellipsis()
-                        .text_color(rgb(theme::MUTED))
-                        .child(SharedString::from(status_label)),
-                )
-            })
+            .child(status_dot(status_kind))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_ellipsis()
+                    .text_color(rgb(theme::MUTED))
+                    .child(SharedString::from(status_label)),
+            )
             .when_some(change, |d, text| {
                 d.child(
                     div()
@@ -532,51 +490,6 @@ impl MainWindow {
                         main.update(cx, |this, cx| {
                             this.open_tab(super::settings::SettingsTab::System, window, cx)
                         });
-                    },
-                ))
-            })
-            .when_some(
-                update_status.filter(|_| !about && reminder.is_none()),
-                |d, (_, label)| {
-                    d.child(super::transfers::link(
-                        "update-status",
-                        label,
-                        move |window, cx| {
-                            open_update.update(cx, |this, cx| this.open_about(window, cx));
-                        },
-                    ))
-                },
-            )
-            .when_some(reminder, |d, (version, package)| {
-                let details = cx.entity();
-                let later = self.state.clone();
-                let install = self.state.clone();
-                let has_ink = self.board.has_ink();
-                let label = rust_i18n::t!("update.reminder", version = version).into_owned();
-                d.child(super::transfers::link(
-                    "update-details",
-                    label,
-                    move |window, cx| {
-                        details.update(cx, |this, cx| this.open_about(window, cx));
-                    },
-                ))
-                .when(compact, |d| d.child(div().flex_1()))
-                .child(ghost_btn(
-                    "update-later",
-                    t("update.later"),
-                    true,
-                    move |_, cx| {
-                        later.update(cx, |app, cx| app.defer_update(cx));
-                    },
-                ))
-                .child(action_btn(
-                    "update-install",
-                    t(package.action_label()),
-                    None,
-                    true,
-                    true,
-                    move |_, cx| {
-                        install.update(cx, |app, cx| app.install_update(has_ink, cx));
                     },
                 ))
             })
@@ -811,13 +724,9 @@ mod client_frame_tests {
     #[test]
     fn workspace_excludes_rendered_chrome() {
         #[cfg(target_os = "linux")]
-        assert_eq!(workspace_height(560.0, false), 456.0);
+        assert_eq!(workspace_height(560.0), 456.0);
         #[cfg(not(target_os = "linux"))]
-        assert_eq!(workspace_height(560.0, false), 488.0);
-        assert_eq!(
-            workspace_height(560., true),
-            workspace_height(560., false) - 16.
-        );
-        assert_eq!(workspace_height(10.0, true), 0.0);
+        assert_eq!(workspace_height(560.0), 488.0);
+        assert_eq!(workspace_height(10.0), 0.0);
     }
 }

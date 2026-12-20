@@ -29,7 +29,27 @@ fn contour(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixels) {
     path.close();
 }
 
-fn paint_border(bounds: Bounds<Pixels>, radius: Pixels, color: Hsla, window: &mut Window) {
+pub(super) fn paint_fill(
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    color: gpui::Background,
+    window: &mut Window,
+) {
+    let mut shape = PathBuilder::fill();
+    contour(&mut shape, bounds, radius);
+    if let Ok(path) = shape.build() {
+        window.paint_path(path, color);
+    } else {
+        window.paint_quad(fill(bounds, color).corner_radii(radius));
+    }
+}
+
+pub(super) fn paint_border(
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    color: Hsla,
+    window: &mut Window,
+) {
     let mut ring = PathBuilder::fill();
     contour(&mut ring, bounds, radius);
     contour(&mut ring, bounds.inset(px(1.)), radius - px(1.));
@@ -69,13 +89,7 @@ pub(super) trait ContinuousCorners:
                         && !cx.has_active_drag();
                     let color = hover.filter(|_| hovered).map(Into::into).or(bg);
                     if let Some(color) = color {
-                        let mut shape = PathBuilder::fill();
-                        contour(&mut shape, bounds, radius);
-                        if let Ok(path) = shape.build() {
-                            window.paint_path(path, color);
-                        } else {
-                            window.paint_quad(fill(bounds, color).corner_radii(radius));
-                        }
+                        paint_fill(bounds, radius, color, window);
                     }
                     if let Some(border) = border.filter(|c| !c.is_transparent()) {
                         paint_border(bounds, radius, border, window);

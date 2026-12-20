@@ -1,0 +1,94 @@
+{
+  "id": "opendoc_dynamic_int8_20260903_d8c4e76",
+  "size": 225990687,
+  "sha256": "89ea26345cd8ab84956ad4df9ca6dcfa442d34fd21918631a8b80bc18ed56869",
+  "unpacked": 255625702,
+  "files": {
+    "layout.onnx": "21eb60d0ac5b1f410724d5b0506be767ed22a053d0cf795f4b77548e1a325230",
+    "encoder.onnx": "187a0832ab0059c1fd203544f789e31b8d75bddf52e84c0de2e6e3f13af6b4e6",
+    "decoder.onnx": "8198083d60bc0a322970efabba3a9b10162b23ead7a035d24bb4278b938cf7d7",
+    "unirec_tokenizer_mapping.json": "769c66284765415c022ec213ea7b5e5266824aef5c5ea61d72b9ef087da525cc"
+  },
+  "manifest": {
+    "name": "dynamic-ship",
+    "strategy": "dynamic-layout + weight-int8-conv + WOQ-int8-matmul + decoder-emb8 + decoder-kv-v2 + decoder-gqa",
+    "graph_opt": "conv-bn-fold + identity-elim",
+    "decoder_contract": "gqa: per-layer cross_kt_{0..5}[b,6,128,seq]/cross_v_{0..5}[b,6,seq,128]; self-attn = com.microsoft.GroupQueryAttention, past/present [b,6,len,128]; seqlens_k[b]=past+s-1; total_seq_len[1]=past+s",
+    "packs": {
+      "opendoc": "opendoc_dynamic_int8_20260903_d8c4e76",
+      "handwriting": "handwriting_e10_20260903_cf27b99"
+    },
+    "metadata_schema": "1",
+    "metadata_keys": [
+      "pack_id",
+      "component",
+      "model_family",
+      "contract",
+      "precision",
+      "source_revision"
+    ],
+    "tarball": "opendoc_dynamic_int8_20260903_d8c4e76.tar.gz",
+    "layout": {
+      "contract": "raw_dynamic_v1",
+      "input": [
+        "batch",
+        3,
+        "height",
+        "width"
+      ],
+      "auto_buckets_hw": [
+        [
+          800,
+          800
+        ],
+        [
+          320,
+          1280
+        ]
+      ],
+      "wide_aspect_ratio_min": 4,
+      "disable_ort_memory_pattern": true,
+      "position_trig_fp32": true,
+      "bytes": 59332528,
+      "sha256": "21eb60d0ac5b1f410724d5b0506be767ed22a053d0cf795f4b77548e1a325230",
+      "components": [
+        "layout",
+        "unirec_encoder",
+        "unirec_decoder"
+      ]
+    },
+    "files_mb": {
+      "layout.onnx": 56.9,
+      "encoder.onnx": 41.6,
+      "decoder.onnx": 136.2,
+      "unirec_tokenizer_mapping.json": 9.4
+    },
+    "onnx_mb": 234.7,
+    "total_mb": 244.1,
+    "inktex": {
+      "name": "handwriting_e10",
+      "tarball": "handwriting_e10_20260903_cf27b99.tar.gz",
+      "dir": "handwriting_e10_20260903_cf27b99",
+      "strategy": "transformer-woq-matmul (MatMulConstBOnly)",
+      "source": "ink2tex handwriting_e10_20260831_cf27b99",
+      "components": [
+        "inktex_encoder",
+        "inktex_decoder_step"
+      ],
+      "input": "online ink (x, y, t) → 12-dim point features",
+      "output": "bare LaTeX, greedy decode, 258-token vocab (JSON key order = id)",
+      "files": [
+        "encoder.onnx",
+        "decoder_step.onnx",
+        "vocab.json"
+      ],
+      "files_mb": {
+        "encoder.onnx": 11.7,
+        "decoder_step.onnx": 10.8,
+        "vocab.json": 0.004
+      },
+      "onnx_mb": 22.5,
+      "total_mb": 22.5
+    }
+  }
+}

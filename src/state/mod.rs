@@ -19,6 +19,7 @@ use crate::ui::MainWindow;
 
 mod capture;
 mod document_actions;
+mod export;
 mod ingest;
 mod intake;
 mod library_io;
@@ -31,11 +32,13 @@ mod session;
 mod toast;
 mod updates;
 
+pub(crate) use export::ExportScope;
 pub use intake::{IntakeBatch, IntakeCounts, IntakeWork, classify_image_paths};
 
 use runtime::{DocumentRuntime, FileIntakeSession};
 use session::{CaptureSession, SearchFilter};
-use toast::ToastState;
+pub(crate) use toast::{ToastAction, ToastActionSpec, ToastIcon, ToastSnapshot};
+use toast::{ToastCenter, ToastState};
 
 pub use crate::library::DatePreset;
 
@@ -81,7 +84,15 @@ impl MainWindowState {
     }
 }
 
+struct PendingDelete {
+    doc: Document,
+    older: usize,
+}
+
 pub struct AppState {
+    pending_delete: Option<PendingDelete>,
+    model_toast_tokens: [Option<u64>; 2],
+    update_toast_token: Option<u64>,
     library: Library,
     pub prefs: Prefs,
     prefs_writer: Option<PrefsWriter>,
@@ -100,6 +111,7 @@ pub struct AppState {
     documents: DocumentRuntime,
     capture: CaptureSession,
     toast: ToastState,
+    toast_center: ToastCenter,
     orig_copy_flash: Option<Uuid>,
     orig_copy_flash_gen: u64,
     intake: Option<IntakeBatch>,
@@ -113,6 +125,9 @@ impl AppState {
             .map_err(|err| eprintln!("{APP_SLUG}: {err:#}"))
             .ok();
         Self {
+            pending_delete: None,
+            model_toast_tokens: [None; 2],
+            update_toast_token: None,
             library: Library::new(),
             prefs,
             prefs_writer,
@@ -131,6 +146,7 @@ impl AppState {
             documents: DocumentRuntime::new(),
             capture: CaptureSession::new(),
             toast: ToastState::new(),
+            toast_center: ToastCenter::default(),
             orig_copy_flash: None,
             orig_copy_flash_gen: 0,
             intake: None,
@@ -337,6 +353,7 @@ impl AppState {
         for id in self.documents.persist_retry_ids() {
             self.persist_ready(id, cx);
         }
+        self.flush_pending_delete(cx);
         let writer = self.store_writer();
         let previous = self.persistence.clone();
         let prefs_writer = self.prefs_writer.clone();
@@ -505,6 +522,7 @@ impl AppState {
                 };
                 state.boot_selected(cx);
                 state.show_update_result(cx);
+                state.show_model_reminder(cx);
             });
             cx.update(|cx| {
                 if activate && let Err(err) = crate::desktop::focus_new_main(handle, cx) {

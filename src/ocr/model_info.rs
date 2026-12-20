@@ -107,7 +107,7 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
-    pub(super) fn read(dir: PathBuf) -> Self {
+    pub(crate) fn read(dir: PathBuf) -> Self {
         let opendoc_available = pack_present(&opendoc_dir(&dir), &OPENDOC_FILES);
         let handwriting_available = pack_present(&handwriting_dir(&dir), &INK_FILES);
         let (manifest, opendoc_pack, handwriting_pack) =
@@ -123,7 +123,10 @@ impl ModelInfo {
                             .and_then(|value| value.get("handwriting"))
                             .and_then(|value| value.as_str())
                             .map(str::to_owned);
-                        let state = if opendoc.is_some() && handwriting.is_some() {
+                        let state = if (opendoc.is_some() || handwriting.is_some())
+                            && (!opendoc_available || opendoc.is_some())
+                            && (!handwriting_available || handwriting.is_some())
+                        {
                             ModelManifestState::Loaded
                         } else {
                             ModelManifestState::Invalid
@@ -189,6 +192,7 @@ impl ModelInfo {
         match pack {
             Pack::Screen => {
                 self.opendoc_available = installed.is_some();
+                self.opendoc_pack = None;
                 if let Some(item) = installed {
                     self.dir = item.root;
                     self.opendoc_pack = Some(item.id.clone());
@@ -197,6 +201,7 @@ impl ModelInfo {
             }
             Pack::Ink => {
                 self.handwriting_available = installed.is_some();
+                self.handwriting_pack = None;
                 if let Some(item) = installed {
                     self.ink_dir = item.root;
                     self.handwriting_pack = Some(item.id.clone());

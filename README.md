@@ -37,7 +37,11 @@ Check [Releases](https://github.com/kenanking/LocalTeX/releases) for available b
 
 Download the screenshot model (224 MB) from the home screen. The drawing board offers the handwriting model separately (20.2 MB). **Settings → System** lets you pause, resume, and check for model updates. LocalTeX reuses compatible installed models and recognizes content offline. For an offline setup, [preload the models](docs/development.md#models).
 
-**Settings → About** controls app updates. LocalTeX checks GitHub at startup and every six hours. You can turn off automatic checks or opt in to background downloads. Installing always requires your confirmation.
+**Upgrading from v0.1.5 or earlier?** Update LocalTeX to v0.1.6 or later before downloading OpenDoc V4. Older versions may report that the new model is incompatible. Your existing V2 model keeps working offline after the app update. Choose **Review** in the model update notification or open **Settings → System** to download V4. You can pause the download and resume it after restarting.
+
+**Before upgrading**, if you might return to an older app version, quit LocalTeX and back up its data folder (`%LOCALAPPDATA%\localtex` on Windows or `$XDG_DATA_HOME/localtex`, normally `~/.local/share/localtex`, on Linux). On first launch, v0.1.6 upgrades the snip library to schema v4. Older versions cannot open the upgraded library. Switching back to the V2 model leaves the library at v4.
+
+**Settings → About** controls automatic checks for app and model updates at startup and every six hours. Background downloads apply only to app updates. You choose when to install the app update and when to download a model.
 
 When a download is ready, the main window offers to install it. Choose **Later** to dismiss the prompt for that version, even across restarts. The tray menu and **About** keep the update available.
 

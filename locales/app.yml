@@ -190,9 +190,12 @@ settings.ram_only_title:
 settings.ram_only_body:
   en: Snips from this session will be lost when you quit.
   zh-CN: 本次运行中的记录尚未保存到磁盘，退出应用后将丢失。
+settings.library_clear:
+  en: Clear library
+  zh-CN: 清空资料库
 settings.delete_all_snips:
-  en: Delete all snips
-  zh-CN: 删除全部记录
+  en: Delete all snips…
+  zh-CN: 删除全部记录…
 settings.wipe_hint:
   en: Cannot be undone. Models are kept.
   zh-CN: 无法撤销，会保留已下载的模型。
@@ -810,6 +813,9 @@ model.manage:
 model.history:
   en: "You can still view and copy previous results."
   zh-CN: "可以查看和复制已有记录。"
+model.history_short:
+  en: "View and copy saved snips."
+  zh-CN: "仍可查看和复制已有记录。"
 model.custom:
   en: "Models are managed by LOCALTEX_MODELS. Check that folder to make changes."
   zh-CN: "模型由 LOCALTEX_MODELS 指定，请在该目录中管理。"
@@ -825,6 +831,12 @@ model.check_failed:
 model.current:
   en: "Your installed models are up to date."
   zh-CN: "已安装的模型均为最新版本。"
+model.reminder:
+  en: "OCR model update available"
+  zh-CN: "有新的识别模型可用"
+model.review:
+  en: "Review"
+  zh-CN: "查看更新"
 model.update_found:
   en: "Only the models marked for update need a download."
   zh-CN: "仅需下载标有「可更新」的模型。"
@@ -929,8 +941,8 @@ update.auto_check:
   en: "Automatically check for updates"
   zh-CN: "自动检查更新"
 update.auto_check_hint:
-  en: "Check GitHub at startup and every 6 hours."
-  zh-CN: "启动后检查 GitHub，之后每 6 小时检查一次。"
+  en: "Check for app and model updates at startup and every 6 hours."
+  zh-CN: "启动时检查应用和模型更新，之后每 6 小时检查一次。"
 update.auto_download:
   en: "Download updates in the background"
   zh-CN: "后台自动下载更新"
@@ -1090,3 +1102,124 @@ update.footer:
 update.offline:
   en: "Couldn’t reach the release service. Check your connection and retry."
   zh-CN: "暂时无法连接更新服务，请检查网络后重试。"
+
+settings.tab.data:
+  en: Data
+  zh-CN: 数据
+settings.dataset:
+  en: Dataset
+  zh-CN: 数据集
+settings.collected_marks:
+  en: Collected marks
+  zh-CN: 已收集标记
+settings.mark_wrong:
+  en: wrong
+  zh-CN: 错误
+settings.mark_correct:
+  en: correct
+  zh-CN: 正确
+settings.mark_unrated:
+  en: unrated
+  zh-CN: 未标记
+settings.export_dataset:
+  en: Export dataset
+  zh-CN: 导出数据集
+settings.export_dataset_hint:
+  en: ZIP archive with images, text, and feedback metadata.
+  zh-CN: 将图片、源码文本、OCR 输出和标记信息打包为一个 ZIP。
+settings.wrong_samples:
+  en: Wrong samples
+  zh-CN: 错误样本
+settings.all_snips:
+  en: All snips
+  zh-CN: 全部记录
+settings.export_button:
+  en: Export…
+  zh-CN: 导出…
+settings.export_privacy:
+  en: Saved locally. Nothing is uploaded.
+  zh-CN: 仅保存在本机，不会上传任何内容。
+export.dialog_title:
+  en: Export dataset
+  zh-CN: 导出数据集
+export.zip_filter:
+  en: ZIP archive
+  zh-CN: ZIP 压缩包
+err.export_no_store:
+  en: Dataset export requires on-disk library storage.
+  zh-CN: 导出数据集需要启用本地记录存储。
+err.ocr_interrupted:
+  en: Recognition interrupted. Retry to continue.
+  zh-CN: 识别已中断，请重试。
+err.export_failed:
+  en: Couldn’t export the dataset.
+  zh-CN: 导出数据集失败，请重试。
+toast.rating_good:
+  en: Marked as correct
+  zh-CN: 已标记为正确
+toast.rating_bad:
+  en: Marked as wrong
+  zh-CN: 已标记为错误
+toast.rating_cleared:
+  en: Rating cleared
+  zh-CN: 已取消标记
+toast.snip_deleted:
+  en: Snip deleted
+  zh-CN: 已删除记录
+toast.snip_restored:
+  en: Snip restored
+  zh-CN: 已恢复记录
+toast.undo:
+  en: Undo
+  zh-CN: 撤销
+toast.open_folder:
+  en: Open folder
+  zh-CN: 打开文件夹
+toast.exporting:
+  en: Exporting %{n} snips
+  zh-CN: 正在导出 %{n} 条记录
+toast.exporting_one:
+  en: Exporting 1 snip
+  zh-CN: 正在导出 1 条记录
+toast.exported:
+  en: Exported %{n} snips
+  zh-CN: 已导出 %{n} 条记录
+toast.exported_one:
+  en: Exported 1 snip
+  zh-CN: 已导出 1 条记录
+toast.downloading_model:
+  en: Downloading %{name} model
+  zh-CN: 正在下载%{name}模型
+toast.model_downloaded:
+  en: "%{name} model downloaded"
+  zh-CN: "%{name}模型已下载"
+toast.model_download_failed:
+  en: Couldn’t download %{name} model
+  zh-CN: "%{name}模型下载失败"
+toast.update_ready:
+  en: LocalTeX %{version} is ready
+  zh-CN: LocalTeX %{version} 已就绪
+detail.mark_correct:
+  en: Mark as correct
+  zh-CN: 标记为正确
+detail.mark_wrong:
+  en: Mark as wrong
+  zh-CN: 标记为错误
+history.feedback_correct:
+  en: Correct
+  zh-CN: 正确
+history.feedback_wrong:
+  en: Wrong
+  zh-CN: 错误
+toast.dismiss:
+  en: Dismiss
+  zh-CN: 关闭
+model.screen_short:
+  en: Screenshot OCR
+  zh-CN: 截图识别
+model.ink_short:
+  en: Handwriting
+  zh-CN: 手写
+toast.update_downloading:
+  en: Downloading LocalTeX %{version}
+  zh-CN: 正在下载 LocalTeX %{version}

@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{INK_FILES, ModelRuntimeState, OPENDOC_FILES, inktex, onnx_meta, pipeline};
@@ -19,6 +20,10 @@ const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 pub static SHIPPED: LazyLock<[Package; 2]> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../models/downloads.json"))
         .expect("bundled model catalog")
+});
+pub static OPENDOC_V2: LazyLock<Package> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../models/legacy/opendoc-v2.json"))
+        .expect("bundled OpenDoc V2 digests")
 });
 
 // Existing sessions can keep inferring during an upgrade. Only opening a new
@@ -38,6 +43,8 @@ pub struct Package {
     pub sha256: String,
     unpacked: u64,
     files: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest: Option<Value>,
 }
 
 pub fn pack_date(id: &str) -> Option<&str> {
@@ -75,6 +82,29 @@ impl Pack {
         }
     }
 
+    fn pinned(self, id: &str) -> Option<&'static Package> {
+        let current = &SHIPPED[self as usize];
+        if current.id == id {
+            Some(current)
+        } else if self == Self::Screen && OPENDOC_V2.id == id {
+            Some(&OPENDOC_V2)
+        } else {
+            None
+        }
+    }
+
+    fn sync_after_switch(self, root: &Path, id: &str) -> Result<()> {
+        let other = match self {
+            Self::Screen => Self::Ink,
+            Self::Ink => Self::Screen,
+        };
+        let sibling = other.installed(root).ok();
+        let mut ids = [None; 2];
+        ids[self as usize] = Some(id);
+        ids[other as usize] = sibling.as_ref().map(|p| p.id.as_str());
+        sync_manifest(root, ids)
+    }
+
     pub(super) fn file_bytes(self, root: &Path) -> u64 {
         self.files()
             .iter()
@@ -95,6 +125,9 @@ impl Pack {
         }
         let _ = fs::remove_dir_all(failed);
         old.root = root.to_owned();
+        if let Err(err) = self.sync_after_switch(root, &old.id) {
+            eprintln!("localtex: restore model manifest: {err:#}");
+        }
         Some(old)
     }
 
@@ -125,10 +158,9 @@ impl Pack {
     fn installed(self, root: &Path) -> Result<Installed> {
         let dir = root.join(self.name());
         let id = self.inspect(root)?;
-        let default = &SHIPPED[self as usize];
         let receipt;
-        let package = if id == default.id {
-            default
+        let package = if let Some(pinned) = self.pinned(&id) {
+            pinned
         } else {
             receipt = serde_json::from_slice::<Package>(&fs::read(dir.join(RECEIPT))?)?;
             ensure!(receipt.id == id, "model receipt mismatch");
@@ -168,11 +200,8 @@ impl Pack {
                 for &file in self.files() {
                     fs::copy(src.join(self.name()).join(file), dest.join(file))?;
                 }
-                if old.id == SHIPPED[self as usize].id {
-                    fs::write(
-                        dest.join(RECEIPT),
-                        serde_json::to_vec(&SHIPPED[self as usize])?,
-                    )?;
+                if let Some(package) = self.pinned(&old.id) {
+                    fs::write(dest.join(RECEIPT), serde_json::to_vec(package)?)?;
                 } else {
                     fs::copy(src.join(self.name()).join(RECEIPT), dest.join(RECEIPT))?;
                 }
@@ -198,23 +227,27 @@ impl Pack {
             populate(&next)?;
             let installed = self.installed(&stage)?;
             let _guard = SWITCH.lock().expect("model switch");
-            if installed.id == SHIPPED[self as usize].id && !root.join("manifest.json").exists() {
-                fs::write(root.join("manifest.json"), MANIFEST)?;
-            }
             let current = root.join(self.name());
             let backup = root.join(".previous").join(self.name());
-            if current.exists() {
+            let had_current = current.exists();
+            if had_current {
                 fs::create_dir_all(root.join(".previous"))?;
                 if backup.exists() {
                     fs::remove_dir_all(&backup)?;
                 }
                 fs::rename(&current, &backup)?;
             }
-            if let Err(err) = fs::rename(&next, &current) {
-                if backup.exists() {
+            let switched = fs::rename(&next, &current)
+                .map_err(anyhow::Error::from)
+                .and_then(|()| self.sync_after_switch(root, &installed.id));
+            if let Err(err) = switched {
+                if current.exists() {
+                    fs::rename(&current, &next)?;
+                }
+                if had_current {
                     fs::rename(&backup, &current)?;
                 }
-                return Err(err.into());
+                return Err(err);
             }
             Ok(())
         })();
@@ -322,6 +355,53 @@ impl Pack {
     }
 }
 
+// The release manifest describes both packs, but either may be upgraded independently.
+pub(super) fn sync_manifest(root: &Path, ids: [Option<&str>; 2]) -> Result<()> {
+    let path = root.join("manifest.json");
+    let previous = fs::read(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+    if ids == [None, None] {
+        return Ok(());
+    }
+    let mut merged = json!({});
+    for (pack, id) in Pack::ALL.into_iter().zip(ids) {
+        let Some(id) = id else { continue };
+        let name = pack.name();
+        let mut source = if let Some(pinned) = pack.pinned(id) {
+            match &pinned.manifest {
+                Some(value) => value.clone(),
+                None => serde_json::from_str(MANIFEST)?,
+            }
+        } else {
+            let receipt: Package =
+                serde_json::from_slice(&fs::read(root.join(name).join(RECEIPT))?)?;
+            receipt
+                .manifest
+                .or_else(|| previous.clone())
+                .filter(|m| m["packs"][name] == id)
+                .unwrap_or_else(|| json!({}))
+        };
+        if pack == Pack::Screen {
+            source.as_object_mut().unwrap().remove("inktex");
+            source["packs"] = json!({});
+            merged = source;
+        } else if !source["inktex"].is_null() {
+            merged["inktex"] = source["inktex"].take();
+            merged["metadata_schema"] = source["metadata_schema"].take();
+        }
+        merged["packs"][name] = id.into();
+    }
+    if previous.as_ref() != Some(&merged) {
+        let mut temp = tempfile::NamedTempFile::new_in(root)?;
+        serde_json::to_writer_pretty(&mut temp, &merged)?;
+        temp.write_all(b"\n")?;
+        temp.as_file().sync_all()?;
+        temp.persist(path)?;
+    }
+    Ok(())
+}
+
 fn valid_digest(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -390,6 +470,7 @@ fn catalog(assets: &[ReleaseAsset], raw: &[u8]) -> Result<[Package; 2]> {
                 size: asset.size,
                 unpacked: (asset.size * 2).min(MAX_UNPACKED),
                 files: BTreeMap::new(),
+                manifest: Some(manifest.clone()),
             };
         }
     }
@@ -416,6 +497,32 @@ mod tests {
             SHIPPED[0].files["layout.onnx"],
             manifest["layout"]["sha256"]
         );
+    }
+
+    #[test]
+    fn manifest_follows_active_packs_across_upgrades_and_rollbacks() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let path = root.join("manifest.json");
+        let read = || -> Result<Value> { Ok(serde_json::from_slice(&fs::read(&path)?)?) };
+        let ink = Some(SHIPPED[1].id.as_str());
+        let legacy = Some(OPENDOC_V2.id.as_str());
+        fs::write(&path, b"interrupted")?;
+        sync_manifest(root, [None, ink])?;
+        assert!(read()?["packs"]["opendoc"].is_null());
+        sync_manifest(root, [legacy, None])?;
+        let old = read()?;
+        assert_eq!(old["layout"]["contract"], "raw_dynamic_v1");
+        assert_eq!(old["layout"]["sha256"], OPENDOC_V2.files["layout.onnx"]);
+        assert!(old["packs"]["handwriting"].is_null());
+        assert!(old["inktex"].is_null());
+        sync_manifest(root, [Some(&SHIPPED[0].id), ink])?;
+        assert_eq!(read()?, serde_json::from_str::<Value>(MANIFEST)?);
+        sync_manifest(root, [legacy, ink])?;
+        assert_eq!(read()?["packs"]["opendoc"], OPENDOC_V2.id);
+        assert_eq!(read()?["packs"]["handwriting"], SHIPPED[1].id);
+        assert_eq!(read()?["layout"], old["layout"]);
+        Ok(())
     }
 
     #[test]
@@ -454,6 +561,18 @@ mod tests {
         assert_eq!(page.id, SHIPPED[0].id);
         assert_eq!(hand.id, next);
         assert_eq!(hand.size, 13579);
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("handwriting")).unwrap();
+        fs::write(
+            dir.path().join("handwriting").join(RECEIPT),
+            serde_json::to_vec(&hand).unwrap(),
+        )
+        .unwrap();
+        sync_manifest(dir.path(), [Some(&OPENDOC_V2.id), Some(next)]).unwrap();
+        let merged: Value =
+            serde_json::from_slice(&fs::read(dir.path().join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(merged["packs"]["handwriting"], next);
+        assert_eq!(merged["layout"]["contract"], "raw_dynamic_v1");
         assert!(catalog(&assets, MANIFEST.as_bytes()).is_err());
         manifest["metadata_schema"] = "2".into();
         let incompatible = serde_json::to_vec(&manifest).unwrap();
@@ -462,6 +581,64 @@ mod tests {
             download::hex(&Sha256::digest(&incompatible))
         ));
         assert!(catalog(&assets, &incompatible).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires LOCALTEX_V2_MODELS and LOCALTEX_MODELS with official V2 and V4 packs"]
+    fn upgrade_legacy_opendoc_without_receipt() -> Result<()> {
+        let legacy = PathBuf::from(std::env::var_os("LOCALTEX_V2_MODELS").unwrap());
+        let current = identity::models_override().unwrap();
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let screen = Pack::Screen;
+        let source = root.join("portable");
+        fs::create_dir_all(source.join(screen.name()))?;
+        for name in screen.files() {
+            let path = Path::new(screen.name()).join(name);
+            fs::copy(legacy.join(&path), source.join(path))?;
+        }
+        let old = screen.discover(root, &[source]).unwrap();
+        assert_eq!(old.id, OPENDOC_V2.id);
+        assert_eq!(old.root, root);
+        let install = || {
+            screen.stage(root, |dest| {
+                for name in screen.files() {
+                    fs::copy(current.join(screen.name()).join(name), dest.join(name))?;
+                }
+                Ok(())
+            })
+        };
+        let manifest = root.join("manifest.json");
+        fs::remove_file(&manifest)?;
+        fs::create_dir(&manifest)?;
+        assert!(install().is_err());
+        assert_eq!(screen.inspect(root)?, old.id);
+        fs::remove_dir(&manifest)?;
+        install()?;
+        assert_eq!(screen.inspect(root)?, SHIPPED[0].id);
+        assert_eq!(
+            super::super::ModelInfo::read(root.to_owned()).opendoc_pack(),
+            Some(SHIPPED[0].id.as_str())
+        );
+        fs::write(root.join("opendoc/layout.onnx"), b"broken")?;
+        assert_eq!(screen.discover(root, &[]).unwrap().id, old.id);
+        assert_eq!(
+            super::super::ModelInfo::read(root.to_owned()).opendoc_pack(),
+            Some(old.id.as_str())
+        );
+        let tokenizer = root.join("opendoc").join(pipeline::TOKENIZER_JSON);
+        fs::write(&tokenizer, b"tampered")?;
+        let mut forged = OPENDOC_V2.clone();
+        forged.files.insert(
+            pipeline::TOKENIZER_JSON.into(),
+            download::file_hash(&tokenizer)?,
+        );
+        fs::write(
+            root.join(screen.name()).join(RECEIPT),
+            serde_json::to_vec(&forged)?,
+        )?;
+        assert!(screen.installed(root).is_err());
+        Ok(())
     }
 
     #[test]

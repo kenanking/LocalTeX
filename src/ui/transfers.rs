@@ -15,6 +15,8 @@ use crate::ocr::packs::Pack;
 use crate::state::AppState;
 use crate::ui::corners::ContinuousCorners;
 
+pub(super) const MODEL_BANNER_H: f32 = 72.;
+
 pub(super) fn mb(bytes: u64) -> String {
     let amount = format!("{:.1}", bytes as f64 / 1_000_000.);
     format!("{} MB", amount.strip_suffix(".0").unwrap_or(&amount))
@@ -154,7 +156,8 @@ pub(super) fn model_button(
 ) -> Option<AnyElement> {
     let models = &state.read(cx).models;
     let job = models.job(pack);
-    if !models.managed() || (models.available(pack) && !job.update) {
+    let update = models.has_update(pack);
+    if !models.managed() || (models.available(pack) && !update) {
         return None;
     }
     let label = if home {
@@ -163,7 +166,7 @@ pub(super) fn model_button(
             Pack::Ink => "model.get_ink",
         };
         format!("{}  ·  {}", t(key), mb(job.target.size))
-    } else if job.update {
+    } else if update {
         t("transfer.update")
     } else {
         t("transfer.download")
@@ -172,7 +175,7 @@ pub(super) fn model_button(
         format!("get-{}", pack.name()),
         &job.transfer,
         label,
-        home || job.update,
+        home || update,
         {
             let state = state.clone();
             move |_, cx| state.update(cx, |s, cx| s.model_action(pack, cx))
@@ -181,6 +184,13 @@ pub(super) fn model_button(
 }
 
 impl MainWindow {
+    pub(super) fn shows_model_banner(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        state.selected().is_some()
+            && state.models.info.is_some()
+            && !state.models.available(Pack::Screen)
+    }
+
     pub(super) fn model_prompt(&self, pack: Pack, compact: bool, cx: &Context<Self>) -> gpui::Div {
         let models = &self.state.read(cx).models;
         let job = models.job(pack);
@@ -278,7 +288,7 @@ impl MainWindow {
             })
     }
 
-    pub(super) fn model_banner(&self, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn model_banner(&self, width: f32, cx: &Context<Self>) -> gpui::Div {
         let models = &self.state.read(cx).models;
         let job = models.job(Pack::Screen);
         let label = if job.transfer.phase == Phase::Idle {
@@ -286,9 +296,11 @@ impl MainWindow {
         } else {
             phase_label(job.transfer.phase)
         };
+        let compact = width < 440.;
         let mut hint = match job.transfer.phase {
             Phase::Failed(problem) => problem_hint(problem),
             _ if !models.managed() => t("model.custom"),
+            _ if compact => t("model.history_short"),
             _ => t("model.history"),
         };
         if job.transfer.phase != Phase::Idle && job.transfer.received > 0 {
@@ -300,39 +312,95 @@ impl MainWindow {
             );
         }
         let state = self.state.clone();
-        div()
-            .flex()
-            .items_center()
-            .flex_shrink_0()
-            .mx_3()
-            .mt_2()
-            .gap_2()
-            .p_2()
-            .bg(theme::accent_soft())
-            .continuous(theme::RADIUS_PANEL)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .child(
+        let idle = job.transfer.phase == Phase::Idle;
+        let action = if idle && models.managed() {
+            let mut button = action_btn(
+                "history-get-screen",
+                t("transfer.download"),
+                Some(IconKind::Save),
+                false,
+                true,
+                move |_, cx| state.update(cx, |s, cx| s.model_action(Pack::Screen, cx)),
+            );
+            button.element = button
+                .element
+                .h(px(if compact { 24. } else { 32. }))
+                .px_2()
+                .text_xs()
+                .whitespace_nowrap();
+            Some(button.into_any_element())
+        } else {
+            model_button(state, Pack::Screen, false, cx)
+        };
+        let size = || {
+            div()
+                .flex_none()
+                .text_xs()
+                .line_height(px(12.))
+                .text_color(rgb(theme::MUTED))
+                .child(mb(job.target.size))
+        };
+        let show_size = idle && models.managed();
+        div().h(px(MODEL_BANNER_H)).flex_none().px_3().py_2().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .p_2()
+                .size_full()
+                .bg(rgb(theme::BG_EDITOR))
+                .continuous(theme::RADIUS_PANEL)
+                .when(width >= 496., |d| {
+                    d.child(
                         div()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme::TEXT))
-                            .child(label),
+                            .size(px(32.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::accent_soft())
+                            .continuous(theme::RADIUS_CONTROL)
+                            .child(
+                                svg()
+                                    .path(IconKind::Snip.asset_path())
+                                    .size(px(16.))
+                                    .text_color(rgb(theme::ACCENT)),
+                            ),
                     )
-                    .child(div().text_ellipsis().child(hint)),
-            )
-            .when(models.managed(), |d| {
-                d.children(transfer_btn(
-                    "history-get-screen",
-                    &job.transfer,
-                    format!("{} · {}", t("transfer.download"), mb(job.target.size)),
-                    true,
-                    move |_, cx| state.update(cx, |s, cx| s.model_action(Pack::Screen, cx)),
-                ))
-            })
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .text_xs()
+                        .line_height(px(16.))
+                        .text_color(rgb(theme::MUTED))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme::TEXT))
+                                .child(label),
+                        )
+                        .child(div().truncate().child(hint)),
+                )
+                .when(!compact && show_size, |d| d.child(size()))
+                .when_some(action, |d, action| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_1()
+                            .child(action)
+                            .when(compact && show_size, |d| d.child(size())),
+                    )
+                }),
+        )
     }
 }
 

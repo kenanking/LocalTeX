@@ -9,20 +9,21 @@ use super::widgets::{
 use crate::i18n::{self, UiLang, t};
 use crate::keymap::ShortcutId;
 use crate::prefs::Prefs;
-use crate::state::AppState;
+use crate::state::{AppState, ExportScope};
 
 mod about;
+mod data;
 mod formatting;
 mod general;
 mod language;
 mod shortcuts;
 mod system;
 
+pub(crate) use data::wipe_confirmation;
 use formatting::formatting_page;
 use general::general_page;
 use shortcuts::shortcuts_page;
 use system::system_page;
-pub(crate) use system::wipe_confirmation;
 
 pub(crate) use shortcuts::intercept_recording;
 
@@ -32,10 +33,11 @@ pub enum SettingsTab {
     Formatting,
     Shortcuts,
     System,
+    Data,
     About,
 }
 
-const TABS: [(&str, &str, SettingsTab); 5] = [
+const TABS: [(&str, &str, SettingsTab); 6] = [
     ("set-general", "settings.tab.general", SettingsTab::General),
     (
         "set-formatting",
@@ -48,6 +50,7 @@ const TABS: [(&str, &str, SettingsTab); 5] = [
         SettingsTab::Shortcuts,
     ),
     ("set-system", "settings.tab.system", SettingsTab::System),
+    ("set-data", "settings.tab.data", SettingsTab::Data),
     ("set-about", "settings.tab.about", SettingsTab::About),
 ];
 
@@ -67,6 +70,7 @@ pub struct SettingsPane {
     visible: bool,
     wipe_confirmation_open: bool,
     wipe_cancel_focus: FocusHandle,
+    export_scope: ExportScope,
 }
 
 impl SettingsPane {
@@ -87,15 +91,12 @@ impl SettingsPane {
             visible: false,
             wipe_confirmation_open: false,
             wipe_cancel_focus: cx.focus_handle(),
+            export_scope: ExportScope::WrongSamples,
         }
     }
 
     pub fn listening(&self) -> Option<ShortcutId> {
         self.listen
-    }
-
-    pub(super) fn showing_about(&self) -> bool {
-        self.tab == SettingsTab::About
     }
 
     pub fn set_listen(&mut self, id: Option<ShortcutId>) {
@@ -204,7 +205,6 @@ impl SettingsPane {
         }
 
         let prefs = state.read(cx).prefs.clone();
-        let snip_count = state.read(cx).snip_count();
         let tab = self.tab;
         let listen = self.listen;
         let entity = cx.entity();
@@ -230,7 +230,7 @@ impl SettingsPane {
         .clamp(-1., 1.);
         let mut tabs_row = sliding_row("settings-tabs".into(), index, true)
             .gap_1()
-            .p(px(3.))
+            .p_1()
             .rounded_full()
             .bg(rgb(theme::BG_SUNKEN));
         for (index, (id, label, tab_id)) in TABS.into_iter().enumerate() {
@@ -361,13 +361,18 @@ impl SettingsPane {
                                             cx,
                                         ))
                                     })
+                                    .when(tab == SettingsTab::Data, |d| {
+                                        d.child(data::page(
+                                            entity.clone(),
+                                            state.clone(),
+                                            self.export_scope,
+                                            cx,
+                                        ))
+                                    })
                                     .when(tab == SettingsTab::System, |d| {
                                         d.child(system_page(
-                                            entity.clone(),
                                             &self.sys_snap,
                                             system::model_group(state.clone(), cx),
-                                            snip_count,
-                                            state.read(cx).is_ram_only(),
                                         ))
                                     }),
                             ),
@@ -392,12 +397,12 @@ fn disclosure_button(
     button.element = button
         .element
         .relative()
-        .pl(px(23.))
+        .pl_6()
         .text_color(rgb(color))
         .child(
             gpui::svg()
                 .absolute()
-                .left(px(6.))
+                .left_2()
                 .size(px(12.))
                 .path(IconKind::Expand.asset_path())
                 .text_color(rgb(color))

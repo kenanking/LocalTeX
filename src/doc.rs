@@ -17,6 +17,31 @@ pub enum BlockKind {
     Table,
 }
 
+/// Human rating attached to a saved snip for later dataset export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Feedback {
+    Good,
+    Bad,
+}
+
+impl Feedback {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Good => "good",
+            Self::Bad => "bad",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "good" => Some(Self::Good),
+            "bad" => Some(Self::Bad),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFmt {
     Markdown,
@@ -168,6 +193,7 @@ pub struct Document {
     pub source_error: Option<String>,
     pub source_pending: bool,
     pub source_updated_at: Option<std::time::Instant>,
+    pub feedback: Option<Feedback>,
 }
 
 impl Document {
@@ -195,6 +221,7 @@ impl Document {
             source_error: None,
             source_pending: false,
             source_updated_at: None,
+            feedback: None,
         }
     }
 
@@ -217,6 +244,7 @@ impl Document {
             source_error: None,
             source_pending: false,
             source_updated_at: None,
+            feedback: item.feedback,
         }
     }
 

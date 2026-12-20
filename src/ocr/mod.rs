@@ -79,6 +79,13 @@ impl Engine {
             for pack in Pack::ALL {
                 info.select(pack, pack.discover(&root, &legacy));
             }
+            let ids = Pack::ALL.map(|pack| {
+                info.pack_id(pack)
+                    .filter(|_| info.available(pack) && info.root(pack) == root)
+            });
+            if let Err(err) = packs::sync_manifest(&root, ids) {
+                eprintln!("{APP_SLUG}: sync model manifest: {err:#}");
+            }
         }
         Self::from_info(info)
     }
@@ -366,9 +373,7 @@ fn load_pipeline(dir: &Path) -> Result<Pipeline> {
         "{APP_SLUG}: loading OpenDoc ({intra} intra-op threads, {})",
         pack.display()
     );
-    let pipeline = Pipeline::load(&pack, intra)?;
-    eprintln!("{APP_SLUG}: loaded PP-DocLayoutV4 + UniRec-0.1B");
-    Ok(pipeline)
+    Pipeline::load(&pack, intra)
 }
 
 fn load_ink(dir: &Path) -> Result<InkTex> {

@@ -4,7 +4,7 @@ pub const RADIUS_TAG: Pixels = px(4.);
 pub const RADIUS_CONTROL: Pixels = px(8.);
 pub const RADIUS_GROUP: Pixels = px(12.);
 pub const RADIUS_PANEL: Pixels = px(16.);
-pub const RADIUS_CARD: Pixels = px(16.);
+pub const RADIUS_CARD: Pixels = px(20.);
 pub const RADIUS_BOARD: Pixels = px(24.);
 
 // Folio Light ("Archival Press"): warm cotton chrome, crisp paper, Prussian ink.

@@ -304,6 +304,7 @@ impl AppState {
             return;
         }
         self.boot_selected(cx);
+        self.show_model_reminder(cx);
         crate::desktop::deiconify_main_window();
         let handle = self.main_window.handle();
         cx.defer(move |cx| {

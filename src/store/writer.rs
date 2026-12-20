@@ -5,7 +5,7 @@ use std::thread::JoinHandle;
 use uuid::Uuid;
 
 use super::{ContentUpdate, Store};
-use crate::doc::{Document, ImageSlot};
+use crate::doc::{Document, Feedback, ImageSlot};
 
 #[derive(Debug)]
 pub enum WriteResult {
@@ -18,6 +18,7 @@ pub enum WriteKind {
     Insert { id: Uuid, revision: u64 },
     UpdateOcr { id: Uuid },
     UpdateBlocks { id: Uuid },
+    SetFeedback { id: Uuid },
     Delete { id: Uuid },
     Wipe,
 }
@@ -32,6 +33,7 @@ enum WriteCommand {
     Insert(Document),
     UpdateOcr(Document),
     UpdateBlocks(ContentUpdate),
+    SetFeedback(Uuid, Option<Feedback>),
     Delete(Uuid),
     Wipe,
 }
@@ -84,6 +86,13 @@ impl StoreWriter {
     pub fn update_blocks(&self, doc: &Document) -> anyhow::Result<()> {
         let kind = WriteKind::UpdateBlocks { id: doc.id };
         self.submit(WriteCommand::UpdateBlocks(ContentUpdate::from(doc)), kind)
+    }
+
+    pub fn set_feedback(&self, id: Uuid, feedback: Option<Feedback>) -> anyhow::Result<()> {
+        self.submit(
+            WriteCommand::SetFeedback(id, feedback),
+            WriteKind::SetFeedback { id },
+        )
     }
 
     pub fn delete(&self, id: Uuid) -> anyhow::Result<()> {
@@ -179,6 +188,9 @@ fn run(store: Arc<Store>, rx: Receiver<Request>, events: Sender<WriteEvent>) {
                     WriteCommand::UpdateBlocks(doc) => {
                         store.update_blocks(&doc).map(|()| WriteResult::Done)
                     }
+                    WriteCommand::SetFeedback(id, feedback) => {
+                        store.set_feedback(id, feedback).map(|()| WriteResult::Done)
+                    }
                     WriteCommand::Delete(id) => store.delete(id).map(|()| WriteResult::Done),
                     WriteCommand::Wipe => store.wipe().map(|()| WriteResult::Done),
                 };
@@ -186,8 +198,9 @@ fn run(store: Arc<Store>, rx: Receiver<Request>, events: Sender<WriteEvent>) {
                     WriteKind::Insert { id, .. } => (id, 0),
                     WriteKind::UpdateOcr { id } => (id, 1),
                     WriteKind::UpdateBlocks { id } => (id, 2),
-                    WriteKind::Delete { id } => (id, 3),
-                    WriteKind::Wipe => (Uuid::nil(), 4),
+                    WriteKind::SetFeedback { id } => (id, 3),
+                    WriteKind::Delete { id } => (id, 4),
+                    WriteKind::Wipe => (Uuid::nil(), 5),
                 };
                 match &result {
                     Err(err) => {
@@ -197,6 +210,7 @@ fn run(store: Arc<Store>, rx: Receiver<Request>, events: Sender<WriteEvent>) {
                         failures.remove(&key);
                         if let WriteKind::UpdateOcr { id } = kind {
                             failures.remove(&(id, 2));
+                            failures.remove(&(id, 3));
                         }
                         if let WriteKind::Delete { id } = kind {
                             failures.retain(|(failed_id, _), _| *failed_id != id);
@@ -267,6 +281,7 @@ mod tests {
             source_error: None,
             source_pending: false,
             source_updated_at: None,
+            feedback: None,
         }
     }
 
@@ -310,6 +325,22 @@ mod tests {
         writer.shutdown().unwrap();
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn feedback_queued_during_insert_is_visible_after_flush() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(root.path().to_owned()).unwrap());
+        let (writer, _events) = StoreWriter::start(store.clone()).unwrap();
+        let doc = ready_doc("queued");
+        let id = doc.id;
+        writer.insert(doc).unwrap();
+        writer.set_feedback(id, Some(Feedback::Bad)).unwrap();
+        writer.flush().unwrap();
+        assert_eq!(store.list().unwrap()[0].feedback, Some(Feedback::Bad));
+        writer.set_feedback(id, None).unwrap();
+        writer.shutdown().unwrap();
+        assert_eq!(store.list().unwrap()[0].feedback, None);
     }
 
     #[test]

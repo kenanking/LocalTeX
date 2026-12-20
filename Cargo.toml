@@ -38,6 +38,7 @@ unicode-segmentation = "1"
 latex2mathml = "0.2.3"
 tex2word-math = "1.0.6"
 zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+tempfile = "3"
 rust-i18n = "4"
 async-channel = "2"
 ureq = { version = "3.4", default-features = false, features = ["rustls"] }

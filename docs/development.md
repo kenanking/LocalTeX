@@ -65,7 +65,13 @@ LocalTeX leaves an explicit `LOCALTEX_MODELS` directory under your control. With
 
 The app pins transfer sizes and SHA-256 digests for archives and individual files in [`models/downloads.json`](../models/downloads.json). Keep these aligned with [`models/manifest.json`](../models/manifest.json) and both download scripts. **Check model updates** reads the model release at `v0.0.0`, checks the manifest digest and runtime contracts, then selects the exact assets named by the manifest. Reuse of an ID for different weights is invalid.
 
+The [V2 catalog entry](../models/legacy/opendoc-v2.json) pins the official v0.1.5 files, including installs without a receipt. At first use, the layout session's ONNX inputs and outputs select [V2 dynamic detection](../src/ocr/layout/v2.rs) or [V4 quadrilateral detection and D²RO ordering](../src/ocr/layout/v4.rs). Both use UniRec from the active pack. Only the active pipeline loads.
+
+Managed installs compare verified IDs with the bundled catalog offline. Automatic checks also query the model release after local verification and every six hours unless the user selects manual mode. The reminder opens **Settings → System**. A paused transfer stays paused. Switching packs keeps the previous directory for recovery and atomically replaces the root manifest with metadata for the installed packs. Startup repairs stale manifests.
+
 The ignored `download_and_resume_models` test uses a new absolute `LOCALTEX_TEST_ROOT` with `LOCALTEX_MODELS` unset and downloads both real packs. To inspect the empty home screen on Windows, set `LOCALTEX_TEST_EMPTY=1` for the isolated `interactive_windows_ui` test.
+
+Set `LOCALTEX_V2_MODELS` and `LOCALTEX_MODELS` to model roots containing the official V2 and V4 `opendoc/` folders. Run `cargo test upgrade_legacy_opendoc_without_receipt -- --ignored` to check import, a failed manifest write, upgrade, rollback, and digest enforcement on temporary copies.
 
 ## Checks
 

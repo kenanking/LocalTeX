@@ -484,6 +484,10 @@ impl MainWindow {
         self.toggle_settings(window, cx);
     }
 
+    pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab(SettingsTab::System, window, cx);
+    }
+
     pub(crate) fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_tab(SettingsTab::About, window, cx);
     }
@@ -915,26 +919,7 @@ impl gpui::Render for MainWindow {
             let win_w: f32 = viewport.width.into();
             (win_w - sidebar - super::detail::DETAIL_GUTTERS).max(112.)
         };
-        let reminder = if matches!(self.view, View::Library)
-            && !capturing
-            && !self.orig.open
-            && self.intake.is_none()
-            && !matches!(
-                status_kind,
-                theme::StatusKind::Busy | theme::StatusKind::Error
-            ) {
-            let state = self.state.read(cx);
-            state
-                .updater
-                .reminder(&state.prefs)
-                .filter(|_| {
-                    !state.models.busy() && state.update_blocker(self.board.has_ink()).is_none()
-                })
-                .map(|target| (target.version.clone(), target.package))
-        } else {
-            None
-        };
-        let workspace_h = workspace_height(viewport.height.into(), reminder.is_some());
+        let workspace_h = workspace_height(viewport.height.into());
         let detail = self.render_detail(capturing, copy_pane_w, workspace_h, window, cx);
         let gallery = motion::value(
             "gallery",
@@ -1006,6 +991,20 @@ impl gpui::Render for MainWindow {
                 window,
             )
         });
+        let toast_offset = match self.view {
+            View::Library if self.shows_model_banner(cx) && !self.orig.open => {
+                super::transfers::MODEL_BANNER_H
+            }
+            View::Settings => 52.,
+            _ => 0.,
+        };
+        let toast = super::toast::overlay(
+            toast_offset,
+            self.state.read(cx).active_toast(),
+            self.state.clone(),
+            self.board.has_ink(),
+            reduced,
+        );
         div()
             .id("main")
             .track_focus(&self.focus)
@@ -1125,7 +1124,7 @@ impl gpui::Render for MainWindow {
                         }))
                     }),
             )
-            .child(self.render_footer(status_kind, status_label, reminder, window, cx))
+            .child(self.render_footer(status_kind, status_label, window, cx))
             .when_some(intake, |d, overlay| d.child(overlay))
             .when(!wipe_open && progress > 0., |d| {
                 d.child(
@@ -1136,6 +1135,7 @@ impl gpui::Render for MainWindow {
                         .opacity(progress),
                 )
             })
+            .child(toast)
             .children(wipe_confirmation)
             .child(Tooltips::overlay(self.tips.clone()))
             .map(|content| super::chrome::client_frame(content, window))

@@ -432,7 +432,7 @@ pub(crate) fn render_intake_overlay(
         .bg(rgb(theme::PAPER))
         .border_1()
         .border_color(if reject { rgb(0xf0b4b4) } else { rgb(0xd7d3c8) })
-        .continuous(theme::RADIUS_CARD)
+        .continuous(theme::RADIUS_PANEL)
         .shadow_sm()
         .child(
             canvas(

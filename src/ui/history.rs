@@ -20,7 +20,7 @@ use super::widgets::{
 };
 use super::window_drag::{SplitterAxis, SplitterSpec, WindowDrag, decorate_splitter};
 use crate::cache::{ROW_HEIGHT_PX, THUMB_VIEWPORT_MULT};
-use crate::doc::ImageSlot;
+use crate::doc::{Feedback, ImageSlot};
 use crate::i18n::t;
 use crate::library::DATE_PRESETS;
 use crate::ui::corners::ContinuousCorners;
@@ -548,6 +548,7 @@ fn history_row(
     let title = SharedString::from(doc.map(|d| d.first_line()).unwrap_or_default());
     let title_text = gpui::StyledText::new(title.clone());
     let age = doc.map(|d| d.age_label()).unwrap_or_default();
+    let feedback = doc.and_then(|d| d.feedback);
     let (row_h, thumb_w, thumb_h) = if collapsed {
         (COLLAPSED_ROW_H, COLLAPSED_THUMB_W, COLLAPSED_THUMB_H)
     } else {
@@ -622,7 +623,7 @@ fn history_row(
             if collapsed {
                 theme::RADIUS_CONTROL
             } else {
-                px(9.)
+                theme::RADIUS_GROUP
             },
             (!selected).then(theme::row_hover),
         )
@@ -652,7 +653,7 @@ fn history_row(
             )
         })
         .child(if missing {
-            missing_image_slot(px(thumb_w), px(thumb_h), px(5.))
+            missing_image_slot(px(thumb_w), px(thumb_h), theme::RADIUS_TAG)
         } else {
             div()
                 .w(px(thumb_w))
@@ -664,16 +665,32 @@ fn history_row(
                 .when(!(selected && collapsed), |d| {
                     d.border_1().border_color(gpui::rgba(0x14141317))
                 })
-                .continuous(px(5.))
+                .continuous(theme::RADIUS_TAG)
                 .overflow_hidden()
                 .when_some(thumb, |d, img_data| {
                     d.child(
                         img(img_data)
                             .size_full()
-                            .rounded(px(4.))
+                            .rounded(theme::RADIUS_TAG)
                             .object_fit(gpui::ObjectFit::Cover),
                     )
                 })
+        })
+        .when_some(feedback.filter(|_| collapsed), |d, mark| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_1()
+                    .right_1()
+                    .size(px(8.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(theme::BG))
+                    .bg(rgb(match mark {
+                        Feedback::Good => theme::OK,
+                        Feedback::Bad => theme::DANGER,
+                    })),
+            )
         })
         .when(!collapsed, |d| {
             d.child(
@@ -695,9 +712,48 @@ fn history_row(
                     )
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .w_full()
+                            .min_w_0()
                             .text_xs()
                             .text_color(rgb(theme::MUTED))
-                            .child(SharedString::from(age)),
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(SharedString::from(age)),
+                            )
+                            .when_some(feedback, |d, feedback| {
+                                let (label, color, bg) = match feedback {
+                                    Feedback::Good => (
+                                        t("history.feedback_correct"),
+                                        theme::OK,
+                                        rgb(theme::OK).alpha(0.12),
+                                    ),
+                                    Feedback::Bad => (
+                                        t("history.feedback_wrong"),
+                                        theme::DANGER,
+                                        theme::danger_soft(),
+                                    ),
+                                };
+                                d.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_2()
+                                        .h(px(20.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded_full()
+                                        .bg(bg)
+                                        .text_size(px(11.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(color))
+                                        .child(SharedString::from(label)),
+                                )
+                            }),
                     ),
             )
         });

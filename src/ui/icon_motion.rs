@@ -145,7 +145,7 @@ fn duration(kind: IconKind) -> u128 {
         Copy => 610,
         Check | Shield => 420,
         Pause | Resume => 840,
-        Notice => 520,
+        Notice | ThumbUp | ThumbDown => 520,
         Word | Delete | Collapse | Expand | Undo | Redo | External | Corners => 760,
     }
 }
@@ -343,6 +343,10 @@ fn sample(kind: IconKind, ms: f32) -> String {
             }
         }
         Resume => layer("all", translate(keys(ms, 420., &[1.2]), 0.)),
+        ThumbUp | ThumbDown => {
+            let y = 1.1 * keys(ms, 300., &[-0.35]);
+            layer("all", translate(0., y));
+        }
         Notice => {
             let t = ms / 520.;
             let shift = translate(0.8 * (TAU * 7. * t).sin() * (PI * t).sin(), 0.);

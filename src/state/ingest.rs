@@ -364,6 +364,7 @@ impl AppState {
                 }
                 this.ocr.finish(id);
                 this.models.info = this.engine.as_ref().map(|e| e.model_info());
+                this.show_model_reminder(cx);
                 this.schedule_engine_release(cx);
                 let outcome = match this.library.get(id).map(|d| &d.status) {
                     Some(DocStatus::Ready) => IntakeWork::Succeeded,

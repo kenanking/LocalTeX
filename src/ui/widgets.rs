@@ -137,6 +137,8 @@ pub enum IconKind {
     Notice,
     Release,
     Shield,
+    ThumbUp,
+    ThumbDown,
 }
 
 impl IconKind {
@@ -169,11 +171,13 @@ impl IconKind {
             Self::Notice => "icons/notice.svg",
             Self::Release => "icons/release.svg",
             Self::Shield => "icons/shield.svg",
+            Self::ThumbUp => "icons/thumb-up.svg",
+            Self::ThumbDown => "icons/thumb-down.svg",
         }
     }
 
     #[cfg(test)]
-    pub(super) const ALL: [Self; 27] = [
+    pub(super) const ALL: [Self; 29] = [
         Self::Library,
         Self::Snip,
         Self::Upload,
@@ -201,6 +205,8 @@ impl IconKind {
         Self::Notice,
         Self::Release,
         Self::Shield,
+        Self::ThumbUp,
+        Self::ThumbDown,
     ];
 }
 
@@ -516,14 +522,25 @@ pub(super) fn sliding_row(id: SharedString, active: usize, pill: bool) -> gpui::
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
-                    let bg = fill(paint.get(), rgb(theme::BG_RAISED))
-                        .border_widths(px(1.))
-                        .border_color(gpui::rgba(0x14141312));
-                    window.paint_quad(if pill {
-                        bg.corner_radii(px(13.))
+                    let bounds = paint.get();
+                    let color = rgb(theme::BG_RAISED);
+                    let border = gpui::rgba(0x14141312);
+                    if pill {
+                        window.paint_quad(
+                            fill(bounds, color)
+                                .border_widths(px(1.))
+                                .border_color(border)
+                                .corner_radii(bounds.size.height / 2.),
+                        );
                     } else {
-                        bg.corner_radii(px(5.))
-                    });
+                        super::corners::paint_fill(bounds, theme::RADIUS_TAG, color.into(), window);
+                        super::corners::paint_border(
+                            bounds,
+                            theme::RADIUS_TAG,
+                            border.into(),
+                            window,
+                        );
+                    }
                 },
             )
             .absolute()
@@ -551,7 +568,7 @@ pub(super) fn segmented<const N: usize>(items: [Segment; N]) -> impl IntoElement
         .flex()
         .w_full()
         .min_w_0()
-        .p(px(3.))
+        .p_1()
         .bg(rgb(theme::BG_SUNKEN))
         .continuous(theme::RADIUS_CONTROL)
         .child(row)
@@ -579,6 +596,16 @@ pub fn seg_item(
     active: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Segment {
+    seg_item_enabled(id, label, active, true, on_click)
+}
+
+pub(super) fn seg_item_enabled(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    active: bool,
+    enabled: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Segment {
     let id = id.into();
     let label = label.into();
     let button = div()
@@ -594,8 +621,8 @@ pub fn seg_item(
                 } else {
                     gpui::Toggled::False
                 })
-                .focusable()
-                .tab_stop(true)
+                .when(enabled, |d| d.focusable().tab_stop(true).cursor_pointer())
+                .when(!enabled, |d| d.opacity(0.45))
                 .border_1()
                 .border_color(gpui::rgba(0))
                 .focus_visible(|style| style.border_color(rgb(theme::ACCENT)))
@@ -606,18 +633,19 @@ pub fn seg_item(
                 .items_center()
                 .justify_center()
                 .text_xs()
-                .cursor_pointer()
                 .when(active, |d| {
                     d.text_color(rgb(theme::TEXT))
                         .font_weight(gpui::FontWeight::MEDIUM)
                 })
-                .when(!active, |d| {
-                    d.text_color(rgb(theme::MUTED))
-                        .hover(|d| d.text_color(rgb(theme::TEXT)))
+                .when(!active, |d| d.text_color(rgb(theme::MUTED)))
+                .when(!active && enabled, |d| {
+                    d.hover(|d| d.text_color(rgb(theme::TEXT)))
                 })
                 .continuous(theme::RADIUS_TAG)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| on_click(window, cx))
+                .when(enabled, |d| {
+                    d.on_click(move |_, window, cx| on_click(window, cx))
+                })
                 .child(label),
         )
         .into_any();
@@ -703,8 +731,7 @@ pub fn settings_card(rows: Vec<AnyElement>) -> impl IntoElement {
     for (i, row) in rows.into_iter().enumerate() {
         card = card.child(
             div()
-                .px(px(15.))
-                .py(px(13.))
+                .p_3()
                 .w_full()
                 .min_w_0()
                 .when(i + 1 < n, |d| {
@@ -736,7 +763,7 @@ pub fn setting_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap_1()
                 .child(
                     div()
                         .text_sm()
@@ -799,7 +826,7 @@ pub fn copy_chip(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(if compact { 4. } else { 6. }))
+        .gap(px(if compact { 4. } else { 8. }))
         .whitespace_nowrap()
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.opacity(0.38))
@@ -825,7 +852,6 @@ pub fn copy_chip(
                     div()
                         .relative()
                         .h(px(16.))
-                        .px(px(2.))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -880,12 +906,7 @@ pub fn ocr_bar_label(meta: OcrMeta) -> String {
 pub fn ocr_meta_bar(meta: OcrMeta) -> impl IntoElement {
     let shown = meta.confidence;
     let label = ocr_bar_label(meta);
-    let mut row = div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .pt(px(2.))
-        .min_w_0();
+    let mut row = div().flex().items_center().gap_2().min_w_0();
     if let Some(confidence) = shown {
         let color = if confidence >= 0.85 {
             theme::OK

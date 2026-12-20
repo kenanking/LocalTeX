@@ -1,7 +1,4 @@
-use gpui::{
-    AnyElement, Entity, FocusHandle, MouseButton, SharedString, Window, div, prelude::*, px,
-    relative, rgb, svg,
-};
+use gpui::{AnyElement, Entity, SharedString, div, prelude::*, px, relative, rgb, svg};
 
 use super::super::theme;
 use super::super::tooltip::Group;
@@ -9,23 +6,16 @@ use super::super::transfers::{bar, link, mb, model_button, model_name, phase_lab
 use super::super::widgets::{
     Control, IconKind, ghost_btn, section_label, settings_card, settings_group,
 };
-use super::SettingsPane;
 use crate::download::Phase;
 use crate::i18n::t;
-use crate::ocr::packs::{Pack, pack_date};
+use crate::ocr::packs::{OPENDOC_V2, Pack, SHIPPED, pack_date};
 use crate::ocr::{ModelManifestState, ModelRuntimeState};
 use crate::state::AppState;
 use crate::state::ModelCheck;
 use crate::sysmon::{SysSnapshot, fmt_bytes, fmt_used_total};
 use crate::ui::corners::ContinuousCorners;
 
-pub(super) fn system_page(
-    settings: Entity<SettingsPane>,
-    snap: &SysSnapshot,
-    models: AnyElement,
-    snip_count: usize,
-    ram_only: bool,
-) -> impl IntoElement + use<> {
+pub(super) fn system_page(snap: &SysSnapshot, models: AnyElement) -> impl IntoElement + use<> {
     let mem_label = match (snap.mem_used, snap.mem_total) {
         (Some(used), Some(total)) => fmt_used_total(used, total),
         _ => "—".into(),
@@ -116,14 +106,6 @@ pub(super) fn system_page(
             t("settings.this_machine"),
             vec![panel.into_any_element()],
         ))
-        .child(settings_group(t("settings.library"), {
-            let mut rows = Vec::new();
-            if ram_only {
-                rows.push(ram_only_library_row());
-            }
-            rows.push(wipe_library_row(settings, snip_count));
-            rows
-        }))
 }
 
 pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement {
@@ -141,10 +123,13 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
         _ if !models.managed() => Some(t("model.custom")),
         ModelCheck::Checking => Some(t("model.checking_updates")),
         ModelCheck::Failed => Some(t("model.check_failed")),
-        ModelCheck::Checked if models.jobs.iter().any(|j| j.update) => {
-            Some(t("model.update_found"))
+        _ if models.needs_review() => Some(t("model.update_found")),
+        ModelCheck::Checked
+            if installed == Pack::ALL.len()
+                && Pack::ALL.into_iter().all(|p| !models.has_update(p)) =>
+        {
+            Some(t("model.current"))
         }
-        ModelCheck::Checked => Some(t("model.current")),
         _ => None,
     };
     let mut rows: Vec<AnyElement> = Pack::ALL
@@ -152,6 +137,7 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
         .map(|pack| {
             let job = models.job(pack);
             let have = models.available(pack);
+            let update = models.has_update(pack);
             let phase = job.transfer.phase;
             let (name, icon, hint_key, declared, observed, runtime, detail) = match pack {
                 Pack::Screen => (
@@ -176,18 +162,16 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
             let pack_id = info.pack_id(pack).filter(|_| have);
             let version = pack_id.map(model_version);
             let mut subtitle = format!("{name} · {}", version.unwrap_or_else(|| t(hint_key)));
-            if let Some(hash) = pack_id.and_then(pack_short_hash) {
+            if !update && let Some(hash) = pack_id.and_then(pack_short_hash) {
                 subtitle.push_str(&format!(" · {hash}"));
             }
-            if job.update {
+            if update {
                 subtitle.push_str(&format!(" → {}", model_version(&job.target.id)));
             }
-            let verified = phase == Phase::Idle
-                && !job.update
-                && have
-                && runtime == ModelRuntimeState::Verified;
+            let verified =
+                phase == Phase::Idle && !update && have && runtime == ModelRuntimeState::Verified;
             let (label, color) = match phase {
-                Phase::Idle if job.update => (t("model.update_available"), theme::ACCENT),
+                Phase::Idle if update => (t("model.update_available"), theme::ACCENT),
                 Phase::Idle if have => match runtime {
                     ModelRuntimeState::Verified => (t("model.verified"), theme::MUTED),
                     ModelRuntimeState::Mismatch => (t("model.mismatch"), theme::DANGER),
@@ -200,7 +184,7 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
                 Phase::Paused => (phase_label(phase), theme::MUTED),
                 _ => (phase_label(phase), theme::ACCENT),
             };
-            let size = if have && !job.update {
+            let size = if have && !update {
                 mb(info.bytes[pack as usize])
             } else {
                 mb(job.target.size)
@@ -213,7 +197,7 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap_1()
                 .child(
                     div()
                         .flex()
@@ -266,7 +250,7 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
                                 .bg(rgb(theme::BG_RAISED))
                                 .border_1()
                                 .border_color(gpui::rgba(0x14141314))
-                                .continuous(px(7.))
+                                .continuous(theme::RADIUS_CONTROL)
                                 .child(
                                     svg()
                                         .path(icon.asset_path())
@@ -308,8 +292,9 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
         ModelManifestState::Missing => "model.manifest_missing",
         ModelManifestState::Invalid => "model.manifest_invalid",
     });
+    let shared_root = info.root(Pack::Ink) == info.root(Pack::Screen);
     for pack in Pack::ALL {
-        if pack == Pack::Ink && info.root(pack) == info.root(Pack::Screen) {
+        if pack == Pack::Ink && shared_root {
             continue;
         }
         let root_path = info.root(pack).to_path_buf();
@@ -319,11 +304,19 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
                 .flex()
                 .items_center()
                 .gap_2()
-                .mx(px(-15.))
-                .my(px(-13.))
-                .px(px(15.))
-                .py(px(8.))
-                .bg(gpui::rgba(0xeae8e27a))
+                .m(px(-12.))
+                .px_3()
+                .py_2()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(gpui::rgba(0xeae8e27a))
+                        .when(shared_root || pack == Pack::Ink, |d| {
+                            d.top(-theme::RADIUS_CARD).continuous(theme::RADIUS_CARD)
+                        }),
+                )
                 .child(
                     svg()
                         .path(IconKind::Folder.asset_path())
@@ -381,20 +374,13 @@ pub(super) fn model_group(state: Entity<AppState>, cx: &gpui::App) -> AnyElement
                             "check-model-updates",
                             t("model.check_updates"),
                             move |_, cx| {
-                                state.update(cx, |s, cx| s.check_models(cx));
+                                state.update(cx, |s, cx| s.check_models(false, cx));
                             },
                         ))
                     },
                 ),
         )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .overflow_hidden()
-                .continuous(theme::RADIUS_CARD)
-                .child(settings_card(rows)),
-        )
+        .child(settings_card(rows))
         .when_some(hint, |d, text| {
             d.child(
                 div()
@@ -418,7 +404,14 @@ fn pack_short_hash(id: &str) -> Option<&str> {
 
 fn model_version(id: &str) -> String {
     if let Some(date) = pack_date(id) {
-        format!("{}.{}.{}", &date[..4], &date[4..6], &date[6..])
+        let generation = if id == OPENDOC_V2.id {
+            "V2 · "
+        } else if id == SHIPPED[Pack::Screen as usize].id {
+            "V4 · "
+        } else {
+            ""
+        };
+        format!("{generation}{}.{}.{}", &date[..4], &date[4..6], &date[6..])
     } else {
         id.to_owned()
     }
@@ -443,269 +436,6 @@ fn pack_tooltip(id: &str, detail: Option<&str>) -> String {
         Some(detail) if !detail.is_empty() => format!("{id} · {detail}"),
         _ => id.to_string(),
     }
-}
-
-fn ram_only_library_row() -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .w_full()
-        .min_w_0()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
-                .child(t("settings.ram_only_title")),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .whitespace_normal()
-                .child(t("settings.ram_only_body")),
-        )
-        .into_any_element()
-}
-
-fn wipe_library_row(settings: Entity<SettingsPane>, snip_count: usize) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .w_full()
-        .min_w_0()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
-                .child(t("settings.delete_all_snips")),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .whitespace_normal()
-                .child(t("settings.wipe_hint")),
-        )
-        .child(wipe_btn(settings, snip_count > 0))
-        .into_any_element()
-}
-
-fn wipe_btn(settings: Entity<SettingsPane>, enabled: bool) -> impl IntoElement {
-    div()
-        .relative()
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .items_center()
-        .justify_center()
-        .border_1()
-        .border_color(gpui::rgba(0xb4231847))
-        .bg(theme::danger_soft())
-        .continuous(theme::RADIUS_CONTROL)
-        .text_color(rgb(theme::DANGER))
-        .when(!enabled, |d| d.opacity(0.45))
-        .child(
-            div()
-                .id("wipe-library")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .when(enabled, |d| {
-                    d.cursor_pointer().on_click(move |_, window, cx| {
-                        settings.update(cx, |pane, cx| pane.show_wipe_confirmation(window, cx));
-                    })
-                }),
-        )
-        .child(
-            div()
-                .text_sm()
-                .whitespace_nowrap()
-                .child(t("settings.delete_all_snips")),
-        )
-}
-
-pub(crate) fn wipe_confirmation(
-    state: Entity<AppState>,
-    settings: Entity<SettingsPane>,
-    snip_count: usize,
-    cancel_focus: FocusHandle,
-    progress: f32,
-    window: &Window,
-) -> AnyElement {
-    let title = if snip_count == 1 {
-        t("settings.delete_this_snip_q")
-    } else {
-        rust_i18n::t!("settings.delete_all_snips_q", n = format_count(snip_count)).into_owned()
-    };
-    let delete_label = if snip_count == 1 {
-        t("settings.delete_snip")
-    } else {
-        rust_i18n::t!("settings.delete_n_snips", n = format_count(snip_count)).into_owned()
-    };
-    let cancel_focused = cancel_focus.is_focused(window);
-    let settings_for_scrim = settings.clone();
-    let settings_for_cancel = settings.clone();
-    let settings_for_delete = settings.clone();
-
-    div()
-        .id("wipe-confirmation-scrim")
-        .opacity((progress * 1.6).min(1.))
-        .absolute()
-        .inset_0()
-        .p_4()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme::overlay_scrim())
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            settings_for_scrim.update(cx, |pane, cx| pane.dismiss_wipe_confirmation(cx));
-        })
-        .child(
-            div()
-                .id("wipe-confirmation-dialog")
-                .relative()
-                .top(px(6. * (1. - progress)))
-                .w(px(360.))
-                .max_w_full()
-                .overflow_hidden()
-                .border_1()
-                .border_color(rgb(0xd5d5db))
-                .bg(rgb(theme::BG_RAISED))
-                .continuous(theme::RADIUS_CARD)
-                .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    div()
-                        .p_3()
-                        .flex()
-                        .items_start()
-                        .gap_3()
-                        .child(
-                            div()
-                                .size(px(34.))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .border_1()
-                                .border_color(rgb(0xf2c9c5))
-                                .bg(theme::danger_soft())
-                                .continuous(theme::RADIUS_CONTROL)
-                                .child(
-                                    svg()
-                                        .path("icons/delete.svg")
-                                        .size(px(17.))
-                                        .text_color(rgb(theme::DANGER)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(
-                                    div()
-                                        .mb_1()
-                                        .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(theme::TEXT))
-                                        .child(SharedString::from(title)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(theme::MUTED))
-                                        .whitespace_normal()
-                                        .child(t("settings.wipe_body")),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .p_3()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        .border_t_1()
-                        .border_color(rgb(theme::BORDER))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .top(-theme::RADIUS_CARD)
-                                .bg(rgb(theme::BG))
-                                .continuous(theme::RADIUS_CARD),
-                        )
-                        .child(
-                            div()
-                                .id("wipe-confirmation-cancel")
-                                .track_focus(&cancel_focus)
-                                .h(px(30.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .border_1()
-                                .border_color(rgb(if cancel_focused {
-                                    theme::ACCENT
-                                } else {
-                                    0xd5d5db
-                                }))
-                                .bg(rgb(theme::BG_RAISED))
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .cursor_pointer()
-                                .continuous_hover(theme::RADIUS_CONTROL, Some(theme::row_hover()))
-                                .on_click(move |_, _, cx| {
-                                    settings_for_cancel
-                                        .update(cx, |pane, cx| pane.dismiss_wipe_confirmation(cx));
-                                })
-                                .child(t("settings.cancel")),
-                        )
-                        .child(
-                            div()
-                                .id("wipe-confirmation-delete")
-                                .h(px(30.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .border_1()
-                                .border_color(rgb(0xb91c1c))
-                                .bg(rgb(theme::DANGER))
-                                .continuous(theme::RADIUS_CONTROL)
-                                .text_color(rgb(theme::ON_ACCENT))
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .cursor_pointer()
-                                .hover(|d| d.opacity(0.88))
-                                .on_click(move |_, _, cx| {
-                                    settings_for_delete
-                                        .update(cx, |pane, cx| pane.dismiss_wipe_confirmation(cx));
-                                    state.update(cx, |state, cx| state.wipe_library(cx));
-                                })
-                                .child(SharedString::from(delete_label)),
-                        ),
-                ),
-        )
-        .into_any_element()
-}
-
-fn format_count(count: usize) -> String {
-    let digits = count.to_string();
-    let mut formatted = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            formatted.push(',');
-        }
-        formatted.push(digit);
-    }
-    formatted
 }
 
 fn status_text(label: impl Into<SharedString>, color: u32) -> AnyElement {
@@ -895,17 +625,4 @@ fn composition_block(
                 .child(legend),
         )
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::format_count;
-
-    #[test]
-    fn dialog_count_uses_grouping_separators() {
-        assert_eq!(format_count(1), "1");
-        assert_eq!(format_count(999), "999");
-        assert_eq!(format_count(1_248), "1,248");
-        assert_eq!(format_count(1_000_000), "1,000,000");
-    }
 }

@@ -14,7 +14,7 @@ use super::scroll::Bar;
 use super::theme;
 use super::widgets::{IconKind, btn, copy_chip, kbd_chip, ocr_meta_bar};
 use super::window_drag::{SPLITTER_HIT, SplitterAxis, SplitterSpec, WindowDrag, decorate_splitter};
-use crate::doc::{DocStatus, ImageSlot, OcrMeta};
+use crate::doc::{DocStatus, Feedback, ImageSlot, OcrMeta};
 use crate::export::CopyKind;
 use crate::i18n::t;
 use crate::keymap::{self, ShortcutId};
@@ -172,15 +172,10 @@ impl MainWindow {
             })
             .unwrap_or((0.0, 0.0));
         let copy = CopyLayout::new(copy_pane_w, copy_rows.len());
-        let copy_h = if ready {
-            copy.height(ocr.is_some())
-        } else {
-            0.
-        };
-        let show_banner = self.state.read(cx).models.info.is_some()
-            && !self.state.read(cx).models.available(Pack::Screen);
+        let copy_h = if ready { copy.height() } else { 0. };
+        let show_banner = self.shows_model_banner(cx);
         let content_h = if show_banner {
-            workspace_h - 64.
+            workspace_h - super::transfers::MODEL_BANNER_H
         } else {
             workspace_h
         };
@@ -214,7 +209,7 @@ impl MainWindow {
             .flex()
             .flex_col()
             .bg(rgb(theme::BG_RAISED))
-            .when(show_banner, |d| d.child(self.model_banner(cx)))
+            .when(show_banner, |d| d.child(self.model_banner(detail_w, cx)))
             .when(failed, |d| {
                 d.child(
                     div()
@@ -634,10 +629,33 @@ impl MainWindow {
                 .items_center()
                 .gap(px(if layout.compact { 4. } else { 8. }))
         };
+        let feedback = self
+            .state
+            .read(cx)
+            .selected_doc()
+            .and_then(|doc| doc.feedback);
+        let ratings = div()
+            .flex()
+            .flex_none()
+            .gap_1()
+            .p_1()
+            .rounded_full()
+            .bg(rgb(theme::BG_SUNKEN))
+            .children([Feedback::Good, Feedback::Bad].map(|value| {
+                rating_button(doc_id, value, feedback == Some(value), self.state.clone())
+            }));
+        let feedback_row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .min_w_0()
+            .child(div().flex_1().min_w_0().children(ocr.map(ocr_meta_bar)))
+            .child(ratings);
         div()
             .w_full()
             .px_4()
-            .py(px(if layout.wrapped { 8. } else { 10. }))
+            .py_2()
             .bg(rgb(theme::BG))
             .border_t_1()
             .border_color(rgb(theme::BORDER))
@@ -649,8 +667,63 @@ impl MainWindow {
             .when(!second.is_empty(), |d| {
                 d.child(line().children(second.iter().map(chip)))
             })
-            .when_some(ocr, |d, meta| d.child(ocr_meta_bar(meta)))
+            .child(feedback_row)
     }
+}
+
+fn rating_button(
+    doc_id: Uuid,
+    value: Feedback,
+    active: bool,
+    state: Entity<AppState>,
+) -> impl IntoElement + use<> {
+    let (id, icon, label, color) = match value {
+        Feedback::Good => (
+            "rate-good",
+            IconKind::ThumbUp,
+            "detail.mark_correct",
+            theme::OK,
+        ),
+        Feedback::Bad => (
+            "rate-bad",
+            IconKind::ThumbDown,
+            "detail.mark_wrong",
+            theme::DANGER,
+        ),
+    };
+    let button = div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(t(label))
+        .aria_toggled(if active {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(theme::focus_ring)
+        .w(px(32.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .when(active, |d| {
+            d.bg(rgb(theme::BG_RAISED)).shadow(theme::pill_shadow())
+        })
+        .when(!active, |d| d.hover(|d| d.bg(theme::row_hover())))
+        .on_click(move |_, _, cx| {
+            state.update(cx, |state, cx| state.toggle_feedback(doc_id, value, cx));
+        });
+    super::icon_motion::IconButton::new(button, true, move |d, frame| {
+        d.child(frame.svg(icon).size(px(16.)).text_color(rgb(if active {
+            color
+        } else {
+            theme::MUTED
+        })))
+    })
 }
 
 struct DetailSnap {
@@ -683,9 +756,10 @@ impl CopyLayout {
         }
     }
 
-    fn height(&self, meta: bool) -> f32 {
-        let buttons = if self.wrapped { 76. } else { 44. };
-        buttons + if meta { 28. } else { 0. }
+    fn height(&self) -> f32 {
+        // Top rule, vertical padding, copy rows and the always-visible rating row.
+        let rows = if self.wrapped { 2. } else { 1. };
+        1. + 16. + rows * (32. + 8.) + 32.
     }
 }
 
@@ -784,8 +858,7 @@ mod tests {
         for width in [716., 536., 436.] {
             let layout = CopyLayout::new(width, 5);
             assert_eq!(layout.first_row, 5);
-            assert_eq!(layout.height(true), 72.);
-            assert_eq!(layout.height(false), 44.);
+            assert_eq!(layout.height(), 89.);
         }
         assert!(!CopyLayout::new(536., 5).compact);
         assert!(CopyLayout::new(436., 5).compact);
@@ -803,11 +876,10 @@ mod tests {
     fn manually_expanded_narrow_sidebar_keeps_all_formats_in_two_rows() {
         let formula = CopyLayout::new(280., 5);
         assert_eq!(formula.first_row, 2);
-        assert_eq!(formula.height(false), 76.);
-        assert_eq!(formula.height(true), 104.);
+        assert_eq!(formula.height(), 129.);
         let table = CopyLayout::new(280., 3);
         assert_eq!(table.first_row, 1);
-        assert_eq!(table.height(true), 104.);
+        assert_eq!(table.height(), 129.);
         assert_eq!(CopyLayout::new(280., 2).first_row, 2);
     }
 

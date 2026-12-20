@@ -79,6 +79,9 @@ const BUNDLED: &[(&str, &[u8])] = bundled![
     "icons/expand.svg",
     "icons/corners.svg",
     "icons/close.svg",
+    "icons/thumb-up.svg",
+    "icons/thumb-down.svg",
+    "icons/spinner.svg",
 ];
 
 impl AssetSource for Assets {
