@@ -58,21 +58,37 @@ is_current_root() {
   [[ "$actual" == "$OPENDOC_LAYOUT_SHA256" ]]
 }
 
-copy_ship() {
-  local src="$1"
-  mkdir -p "$DEST"
-  rm -rf "$DEST/opendoc" "$DEST/handwriting"
-  cp -a "$src/opendoc" "$DEST/opendoc"
-  cp -a "$src/handwriting" "$DEST/handwriting"
-  cp -f "$src/manifest.json" "$DEST/manifest.json"
-  rm -f "$DEST/$SUMS"
-  if [[ -f "$src/$SUMS" ]]; then
-    cp -f "$src/$SUMS" "$DEST/$SUMS"
-  fi
-  is_current_root "$DEST" || {
-    echo "localtex: copied model pack failed validation in $DEST" >&2
+install_staged() {
+  local name
+  is_current_root "$STAGE" || {
+    echo "localtex: staged model pack failed validation" >&2
     exit 1
   }
+  for name in opendoc handwriting manifest.json "$SUMS"; do
+    if [[ -e "$DEST/$name" ]]; then
+      mv -- "$DEST/$name" "$WORKDIR/old/$name"
+    fi
+    if [[ -e "$STAGE/$name" ]]; then
+      mv -- "$STAGE/$name" "$DEST/$name"
+      switched+=("$name")
+    fi
+  done
+  installed=1
+}
+
+cleanup() {
+  local name
+  if [[ $installed == 0 ]]; then
+    for name in "${switched[@]}"; do
+      mv -- "$DEST/$name" "$STAGE/$name"
+    done
+    for name in opendoc handwriting manifest.json "$SUMS"; do
+      if [[ -e "$WORKDIR/old/$name" ]]; then
+        mv -- "$WORKDIR/old/$name" "$DEST/$name"
+      fi
+    done
+  fi
+  rm -rf -- "$WORKDIR"
 }
 
 if [[ -n "${1:-}" ]]; then
@@ -94,6 +110,15 @@ if has_any_models "$DEST"; then
   echo "localtex: ignoring stale or incomplete models in $DEST"
 fi
 
+# Keep staging on the destination filesystem so a switch only needs renames.
+mkdir -p "$DEST"
+WORKDIR="$(mktemp -d "$DEST/.install.XXXXXXXX")"
+STAGE="$WORKDIR/new"
+installed=0
+switched=()
+trap cleanup EXIT
+mkdir "$STAGE" "$WORKDIR/old"
+
 CANDIDATES=()
 if [[ -n "${LOCALTEX_MODELS:-}" && "${LOCALTEX_MODELS}" != "$DEST" ]]; then
   CANDIDATES+=("$LOCALTEX_MODELS")
@@ -106,7 +131,11 @@ fi
 for src in "${CANDIDATES[@]}"; do
   if is_current_root "$src"; then
     echo "localtex: copying models from $src → $DEST"
-    copy_ship "$src"
+    cp -a "$src/opendoc" "$src/handwriting" "$src/manifest.json" "$STAGE/"
+    if [[ -f "$src/$SUMS" ]]; then
+      cp "$src/$SUMS" "$STAGE/"
+    fi
+    install_staged
     exit 0
   fi
   if has_any_models "$src"; then
@@ -115,10 +144,6 @@ for src in "${CANDIDATES[@]}"; do
 done
 
 need tar
-
-mkdir -p "$DEST"
-WORKDIR="$(mktemp -d)"
-trap 'rm -rf "$WORKDIR"' EXIT
 
 download_assets() {
   local dest="$1"
@@ -144,33 +169,28 @@ download_assets "$WORKDIR"
 
 (
   cd "$WORKDIR"
-  sha256sum -c "$SUMS" --ignore-missing
+  for file in "$OPENDOC_TAR" "$HANDWRITING_TAR" manifest.json; do
+    checksum="$(sha256sum "$file")"
+    grep -Fxq "$checksum" "$SUMS" || {
+      echo "localtex: checksum missing or incorrect for $file" >&2
+      exit 1
+    }
+  done
 )
 
-EXTRACT="$WORKDIR/extract"
-mkdir -p "$EXTRACT"
-tar -xzf "$WORKDIR/$OPENDOC_TAR" -C "$EXTRACT"
-tar -xzf "$WORKDIR/$HANDWRITING_TAR" -C "$EXTRACT"
+tar -xzf "$WORKDIR/$OPENDOC_TAR" -C "$STAGE"
+tar -xzf "$WORKDIR/$HANDWRITING_TAR" -C "$STAGE"
+mv "$STAGE/$OPENDOC_DIR" "$STAGE/opendoc"
+mv "$STAGE/$HANDWRITING_DIR" "$STAGE/handwriting"
+mv "$WORKDIR/manifest.json" "$WORKDIR/$SUMS" "$STAGE/"
+install_staged
 
-test -d "$EXTRACT/$OPENDOC_DIR"
-test -d "$EXTRACT/$HANDWRITING_DIR"
-
-rm -rf "$DEST/opendoc" "$DEST/handwriting" "$DEST/current" "$DEST/ship" \
+rm -rf "$DEST/current" "$DEST/ship" \
   "$DEST/$OPENDOC_DIR" "$DEST/$HANDWRITING_DIR"
 rm -f "$DEST"/layout.onnx "$DEST"/encoder.onnx "$DEST"/decoder.onnx \
   "$DEST"/unirec_tokenizer_mapping.json \
   "$DEST"/inktex-encoder.onnx "$DEST"/inktex-decoder-step.onnx \
   "$DEST"/inktex-vocab.json
-
-mv "$EXTRACT/$OPENDOC_DIR" "$DEST/opendoc"
-mv "$EXTRACT/$HANDWRITING_DIR" "$DEST/handwriting"
-
-cp -f "$WORKDIR/manifest.json" "$DEST/manifest.json"
-cp -f "$WORKDIR/$SUMS" "$DEST/$SUMS"
-is_current_root "$DEST" || {
-  echo "localtex: installed model pack failed validation in $DEST" >&2
-  exit 1
-}
 
 echo "localtex: OpenDoc ready in $DEST/opendoc ($OPENDOC_DIR)"
 ls -lh "$DEST/opendoc"/layout.onnx "$DEST/opendoc"/encoder.onnx \

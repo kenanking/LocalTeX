@@ -59,28 +59,36 @@ function Test-CurrentRoot([string]$Dir) {
     }
 }
 
-function Copy-Ship([string]$Src, [string]$Dst) {
-    New-Item -ItemType Directory -Force -Path $Dst | Out-Null
-    foreach ($name in @("opendoc", "handwriting")) {
-        $from = Join-Path $Src $name
-        $to = Join-Path $Dst $name
-        if (Test-Path -LiteralPath $to) {
-            Remove-Item -LiteralPath $to -Recurse -Force
+function Install-StagedModels([string]$Stage, [string]$Dst) {
+    if (-not (Test-CurrentRoot $Stage)) {
+        throw "localtex: staged model pack failed validation"
+    }
+
+    # Keep backups outside the staging directory in case a file lock also blocks rollback.
+    $backup = Join-Path $Dst (".backup-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $backup | Out-Null
+    $installed = @()
+    try {
+        foreach ($name in @("opendoc", "handwriting", "manifest.json", $Sums)) {
+            $old = Join-Path $Dst $name
+            $new = Join-Path $Stage $name
+            if (Test-Path -LiteralPath $old) {
+                Move-Item -LiteralPath $old -Destination $backup
+            }
+            if (Test-Path -LiteralPath $new) {
+                Move-Item -LiteralPath $new -Destination $Dst
+                $installed += $name
+            }
         }
-        Copy-Item -LiteralPath $from -Destination $to -Recurse
+    } catch {
+        foreach ($name in $installed) {
+            Move-Item -LiteralPath (Join-Path $Dst $name) -Destination $Stage
+        }
+        Get-ChildItem -LiteralPath $backup -Force | Move-Item -Destination $Dst
+        Remove-Item -LiteralPath $backup
+        throw
     }
-    Copy-Item -LiteralPath (Join-Path $Src "manifest.json") -Destination (Join-Path $Dst "manifest.json") -Force
-    $dstSums = Join-Path $Dst $Sums
-    if (Test-Path -LiteralPath $dstSums -PathType Leaf) {
-        Remove-Item -LiteralPath $dstSums -Force
-    }
-    $srcSums = Join-Path $Src $Sums
-    if (Test-Path -LiteralPath $srcSums -PathType Leaf) {
-        Copy-Item -LiteralPath $srcSums -Destination $dstSums -Force
-    }
-    if (-not (Test-CurrentRoot $Dst)) {
-        throw "localtex: copied model pack failed validation in $Dst"
-    }
+    Remove-Item -LiteralPath $backup -Recurse -Force
 }
 
 function Test-GhReady {
@@ -176,26 +184,31 @@ $defaultDir = Get-DefaultModelsDir
 if ($defaultDir -ne $Dest) {
     $candidates += $defaultDir
 }
-foreach ($src in $candidates) {
-    if (Test-CurrentRoot $src) {
-        Write-Host "localtex: copying models from $src -> $Dest"
-        Copy-Ship $src $Dest
-        exit 0
-    }
-    if (Test-HasAnyModels $src) {
-        Write-Host "localtex: skipping stale or incomplete cache $src"
-    }
-}
-
-$tar = Get-Command tar -ErrorAction SilentlyContinue
-if (-not $tar) {
-    throw "localtex: missing 'tar'"
-}
-
-New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("localtex-models-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force -Path $work | Out-Null
+$Dest = (New-Item -ItemType Directory -Force -Path $Dest).FullName
+$work = Join-Path $Dest (".install-" + [guid]::NewGuid().ToString("N"))
+$stage = Join-Path $work "new"
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
 try {
+    foreach ($src in $candidates) {
+        if (Test-CurrentRoot $src) {
+            Write-Host "localtex: copying models from $src -> $Dest"
+            foreach ($name in @("opendoc", "handwriting", "manifest.json", $Sums)) {
+                $from = Join-Path $src $name
+                if (Test-Path -LiteralPath $from) {
+                    Copy-Item -LiteralPath $from -Destination $stage -Recurse
+                }
+            }
+            Install-StagedModels $stage $Dest
+            exit 0
+        }
+        if (Test-HasAnyModels $src) {
+            Write-Host "localtex: skipping stale or incomplete cache $src"
+        }
+    }
+
+    if (-not (Get-Command tar -ErrorAction SilentlyContinue)) {
+        throw "localtex: missing 'tar'"
+    }
     Write-Host "localtex: downloading $Repo@$Tag -> $Dest"
     if (Test-GhReady) {
         gh release download $Tag --repo $Repo --dir $work `
@@ -213,23 +226,17 @@ try {
 
     Assert-Sha256Sums $work (Join-Path $work $Sums)
 
-    $extract = Join-Path $work "extract"
-    New-Item -ItemType Directory -Force -Path $extract | Out-Null
-    & tar -xzf (Join-Path $work $OpenDocTar) -C $extract
+    & tar -xzf (Join-Path $work $OpenDocTar) -C $stage
     if ($LASTEXITCODE -ne 0) { throw "localtex: tar failed for $OpenDocTar" }
-    & tar -xzf (Join-Path $work $HandwritingTar) -C $extract
+    & tar -xzf (Join-Path $work $HandwritingTar) -C $stage
     if ($LASTEXITCODE -ne 0) { throw "localtex: tar failed for $HandwritingTar" }
 
-    $openSrc = Join-Path $extract $OpenDocDir
-    $handSrc = Join-Path $extract $HandwritingDir
-    if (-not (Test-Path -LiteralPath $openSrc -PathType Container)) {
-        throw "localtex: missing $OpenDocDir in tarball"
-    }
-    if (-not (Test-Path -LiteralPath $handSrc -PathType Container)) {
-        throw "localtex: missing $HandwritingDir in tarball"
-    }
+    Rename-Item -LiteralPath (Join-Path $stage $OpenDocDir) -NewName "opendoc"
+    Rename-Item -LiteralPath (Join-Path $stage $HandwritingDir) -NewName "handwriting"
+    Move-Item -LiteralPath (Join-Path $work "manifest.json"), (Join-Path $work $Sums) -Destination $stage
+    Install-StagedModels $stage $Dest
 
-    foreach ($name in @("opendoc", "handwriting", "current", "ship", $OpenDocDir, $HandwritingDir)) {
+    foreach ($name in @("current", "ship", $OpenDocDir, $HandwritingDir)) {
         $old = Join-Path $Dest $name
         if (Test-Path -LiteralPath $old) {
             Remove-Item -LiteralPath $old -Recurse -Force
@@ -243,14 +250,6 @@ try {
         if (Test-Path -LiteralPath $old -PathType Leaf) {
             Remove-Item -LiteralPath $old -Force
         }
-    }
-
-    Move-Item -LiteralPath $openSrc -Destination (Join-Path $Dest "opendoc")
-    Move-Item -LiteralPath $handSrc -Destination (Join-Path $Dest "handwriting")
-    Copy-Item -LiteralPath (Join-Path $work "manifest.json") -Destination (Join-Path $Dest "manifest.json") -Force
-    Copy-Item -LiteralPath (Join-Path $work $Sums) -Destination (Join-Path $Dest $Sums) -Force
-    if (-not (Test-CurrentRoot $Dest)) {
-        throw "localtex: installed model pack failed validation in $Dest"
     }
 } finally {
     if (Test-Path -LiteralPath $work) {
